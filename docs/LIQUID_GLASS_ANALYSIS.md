@@ -131,3 +131,27 @@ R = Rx(pitch) · Ry(yaw)
 - Apple: [UIGlassEffect](https://developer.apple.com/documentation/uikit/uiglasseffect)
 - Apple: [UIGlassEffect.Style](https://developer.apple.com/documentation/uikit/uiglasseffect/style)
 - Apple: [UIGlassContainerEffect](https://developer.apple.com/documentation/uikit/uiglasscontainereffect)
+
+
+---
+
+## 7. v0.0.1 修复版：踩坑记录（重要）
+
+本次修复了三个真实设备上暴露的问题，写在这里供后续迭代参考：
+
+1. **`UIGlassEffectStyle` 枚举顺序**：Apple 文档列出 `.clear` 在前、`.regular` 在后，
+   因此 ObjC 枚举 `clear=0, regular=1`。首版传 `0` 得到的是「清透」玻璃，几乎不可见，
+   看起来像「没有液态玻璃」。修复：默认用 `[[UIGlassEffect alloc] init]`（即 regular）。
+
+2. **连体玻璃必须有嵌套的玻璃子元素**：`UIGlassContainerEffect` 只负责把
+   `UIVisualEffectView.contentView` 里**嵌套的、配置了 `UIGlassEffect` 的
+   `UIVisualEffectView`** 融合渲染。首版在容器里放的是普通 UIView，所以什么都没融合。
+   修复：每个 Tab item 改为独立 `UIVisualEffectView(UIGlassEffect)` 再嵌套进容器。
+
+3. **动态调用 struct 参数会崩**：`setPreferredFrameRateRange:` 的参数是结构体，
+   用 `objc_msgSend` 强转函数指针调用会破坏 arm64 的 struct 传参约定导致崩溃。
+   修复：统一用 `NSInvocation`，并包 `@try/@catch`；所有运行时调用先
+   `respondsToSelector:` / `instancesRespondToSelector:` 检查。
+
+> 按需求，原生液态玻璃**只在 iOS 26 / 27** 上启用；更低版本用干净的浅色材质兜底，
+> 不会出现首版那种「变灰发暗」的观感。

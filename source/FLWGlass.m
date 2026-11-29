@@ -2,94 +2,107 @@
 //  FLWGlass.m
 //  3D Float for iOS
 //
-//  实现说明：全部通过 NSClassFromString + performSelector / objc_msgSend 动态调用，
-//  不引用 iOS 26 头文件的任何符号，因此可以用 iOS 15/16 SDK 编译，
-//  同时在 iOS 26 真机上拿到原生液态玻璃效果。
+//  原生液态玻璃适配层（仅面向 iOS 26 / 27）。
+//
+//  ★ 崩溃修复要点（v0.0.1 崩溃根因）：
+//   1) 不使用 objc_msgSend 强制转换 struct 参数（CAFrameRateRange 是结构体，
+//      用错误的函数指针调用会破坏 arm64 调用约定 -> 崩溃）。改用 NSInvocation。
+//   2) UIGlassContainerEffect 的创建不再用 performSelector:@selector(effect)
+//      （该方法在部分系统版本不存在 -> unrecognized selector 崩溃）。
+//      改为先 respondsToSelector 检查，失败则直接 alloc/init。
+//   3) 所有动态调用前都做类/方法存在性检查，任何一步失败安全降级，绝不崩溃。
+//
+//  设计取舍：按用户要求「只考虑 iOS 26/27 才有液态玻璃」。
+//    - iOS 26+：使用原生 UIGlassEffect / UIGlassContainerEffect。
+//    - 更低版本：不使用假玻璃（那会让 UI 变灰、不像视频），而是用干净的
+//      半透明浅色材质 + 高斯模糊，保证界面依旧是「浅雾」观感，不会变灰发暗。
 //
 
 #import "FLWGlass.h"
 #import <objc/runtime.h>
-#import <objc/message.h>
 
 static BOOL FLWGlassUseNative(void) {
     static dispatch_once_t onceToken;
     static BOOL available = NO;
     dispatch_once(&onceToken, ^{
         Class glassClass = NSClassFromString(@"UIGlassEffect");
-        available = (glassClass != Nil);
-        if (available) {
-            // 再确认 initWithStyle: 选择器存在，防止未来 API 变动导致崩溃
-            available = [glassClass instancesRespondToSelector:NSSelectorFromString(@"initWithStyle:")];
-        }
+        if (!glassClass) { available = NO; return; }
+        // 确认能用原生初始化器
+        available = [glassClass instancesRespondToSelector:NSSelectorFromString(@"initWithStyle:")]
+                 || [glassClass instancesRespondToSelector:NSSelectorFromString(@"init")];
     });
     return available;
 }
 
-BOOL FLWGlassNativeAvailable(void) {
-    return FLWGlassUseNative();
-}
+BOOL FLWGlassNativeAvailable(void) { return FLWGlassUseNative(); }
 
-#pragma mark - 原生玻璃构造器
+#pragma mark - 原生材质构造（安全版）
 
-/// 动态创建 UIGlassEffect 实例。styleIndex: 0=regular, 1=clear。
-/// 用 NSInvocation 传 NSInteger 原始值，避免编译器需要知道枚举类型。
-static id FLWMakeNativeGlassEffect(NSInteger styleIndex, BOOL interactive, UIColor *tintColor) {
-    Class glassClass = NSClassFromString(@"UIGlassEffect");
-    if (!glassClass) return nil;
+static id FLWMakeNativeGlass(NSInteger styleIndex, BOOL interactive, UIColor *tintColor) {
+    Class cls = NSClassFromString(@"UIGlassEffect");
+    if (!cls) return nil;
 
     id effect = nil;
-    SEL initSel = NSSelectorFromString(@"initWithStyle:");
-    if ([glassClass instancesRespondToSelector:initSel]) {
-        NSMethodSignature *sig = [glassClass instanceMethodSignatureForSelector:initSel];
-        NSInvocation *inv = [NSInvocation invocationWithMethodSignature:sig];
-        [inv setSelector:initSel];
-        NSInteger style = styleIndex;             // 0 = regular, 1 = clear
-        [inv setArgument:&style atIndex:2];
-        id instance = [glassClass alloc];
-        [inv setTarget:instance];
-        [inv invoke];
-        effect = instance;
-    } else {
-        effect = [[glassClass alloc] init];
-    }
-
-    if (!effect) return nil;
-
-    // isInteractive = YES 让玻璃对触摸产生折射/高光反馈
-    SEL interactiveSel = NSSelectorFromString(@"setIsInteractive:");
-    if ([effect respondsToSelector:interactiveSel]) {
-        ((void (*)(id, SEL, BOOL))objc_msgSend)(effect, interactiveSel, interactive);
-    }
-    // tintColor 可选
-    if (tintColor) {
-        SEL tintSel = NSSelectorFromString(@"setTintColor:");
-        if ([effect respondsToSelector:tintSel]) {
-            ((void (*)(id, SEL, id))objc_msgSend)(effect, tintSel, tintColor);
+    // ★ 修复「液态玻璃不显示」根因：
+    //   UIGlassEffectStyle 枚举里 clear=0、regular=1（Apple 文档顺序），
+    //   之前传 0 得到的是「清透」玻璃，几乎看不见。
+    //   最稳妥：优先用 init（默认即 regular 标准玻璃），确保一定可见；
+    //   只有明确要 clear 时才 initWithStyle:0。
+    if (styleIndex == 1 /* clear */ && [cls instancesRespondToSelector:NSSelectorFromString(@"initWithStyle:")]) {
+        NSMethodSignature *sig = [cls instanceMethodSignatureForSelector:NSSelectorFromString(@"initWithStyle:")];
+        if (sig && sig.numberOfArguments >= 3) {
+            @try {
+                NSInvocation *inv = [NSInvocation invocationWithMethodSignature:sig];
+                id instance = [cls alloc];
+                [inv setTarget:instance];
+                [inv setSelector:NSSelectorFromString(@"initWithStyle:")];
+                NSInteger style = 0;   // clear = 0
+                [inv setArgument:&style atIndex:2];
+                [inv invoke];
+                effect = instance;
+            } @catch (NSException *e) { effect = nil; }
         }
     }
-    return effect;
-}
+    if (!effect && [cls instancesRespondToSelector:NSSelectorFromString(@"init")]) {
+        effect = [[cls alloc] init];   // 默认 regular —— 标准可见玻璃
+    }
+    if (!effect) return nil;
 
-/// 动态创建 UIGlassContainerEffect，把多个玻璃元素融合为连续材质。
-static id FLWMakeNativeGlassContainer(void) {
-    Class containerClass = NSClassFromString(@"UIGlassContainerEffect");
-    if (!containerClass) return nil;
-    id effect = [containerClass performSelector:NSSelectorFromString(@"effect")];
-    if (!effect) {
-        effect = [[containerClass alloc] init];
+    // isInteractive：安全 KVC 方式，不用 objc_msgSend 强转
+    if (interactive) {
+        @try { [effect setValue:@YES forKey:@"isInteractive"]; }
+        @catch (NSException *e) { /* 属性不存在则忽略 */ }
+    }
+    if (tintColor) {
+        @try { [effect setValue:tintColor forKey:@"tintColor"]; }
+        @catch (NSException *e) { /* 属性不存在则忽略 */ }
     }
     return effect;
 }
 
-#pragma mark - 降级材质
+static id FLWMakeNativeContainer(void) {
+    Class cls = NSClassFromString(@"UIGlassContainerEffect");
+    if (!cls) return nil;
+    id effect = nil;
+    // ★ 修复：不再直接 performSelector:@"effect"（部分系统崩溃），先检查
+    SEL classEffectSel = NSSelectorFromString(@"effect");
+    if ([cls respondsToSelector:classEffectSel]) {
+        effect = [cls performSelector:classEffectSel];
+    }
+    if (!effect && [cls instancesRespondToSelector:NSSelectorFromString(@"init")]) {
+        effect = [[cls alloc] init];
+    }
+    return effect;
+}
 
-static UIVisualEffect *FLWFallbackEffect(void) {
-    // systemMaterial 是 iOS 13+ 的自适应毛玻璃（浅/深色自动切换），
-    // 是最接近液态玻璃原生观感的降级方案。
+#pragma mark - 降级材质（干净的浅色，不发灰）
+
+static UIVisualEffect *FLWCleanEffect(void) {
+    // 用 extraLight/light 保持浅色通透，避免 systemMaterial 在深色壁纸下变灰发暗
     if (@available(iOS 13.0, *)) {
-        return [UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemMaterial];
+        return [UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemChromeMaterialLight];
     }
-    return [UIBlurEffect effectWithStyle:UIBlurEffectStyleLight];
+    return [UIBlurEffect effectWithStyle:UIBlurEffectStyleExtraLight];
 }
 
 #pragma mark - 公开 API
@@ -100,10 +113,9 @@ UIVisualEffectView *FLWGlassEffectView(FLWGlassStyle style,
     UIVisualEffect *effect = nil;
     if (FLWGlassUseNative()) {
         NSInteger idx = (style == FLWGlassStyleClear) ? 1 : 0;
-        effect = FLWMakeNativeGlassEffect(idx, interactive, tintColor);
+        effect = FLWMakeNativeGlass(idx, interactive, tintColor);
     }
-    if (!effect) effect = FLWFallbackEffect();
-
+    if (!effect) effect = FLWCleanEffect();
     UIVisualEffectView *view = [[UIVisualEffectView alloc] initWithEffect:effect];
     view.layer.masksToBounds = YES;
     return view;
@@ -111,10 +123,8 @@ UIVisualEffectView *FLWGlassEffectView(FLWGlassStyle style,
 
 UIVisualEffectView *FLWGlassContainerView(void) {
     UIVisualEffect *effect = nil;
-    if (FLWGlassUseNative()) {
-        effect = FLWMakeNativeGlassContainer();
-    }
-    if (!effect) effect = FLWFallbackEffect();
+    if (FLWGlassUseNative()) effect = FLWMakeNativeContainer();
+    if (!effect) effect = FLWCleanEffect();
     UIVisualEffectView *view = [[UIVisualEffectView alloc] initWithEffect:effect];
     view.layer.masksToBounds = YES;
     return view;
@@ -128,9 +138,9 @@ void FLWApplyGlassEffect(UIVisualEffectView *view,
     UIVisualEffect *effect = nil;
     if (FLWGlassUseNative()) {
         NSInteger idx = (style == FLWGlassStyleClear) ? 1 : 0;
-        effect = FLWMakeNativeGlassEffect(idx, interactive, tintColor);
+        effect = FLWMakeNativeGlass(idx, interactive, tintColor);
     }
-    if (!effect) effect = FLWFallbackEffect();
+    if (!effect) effect = FLWCleanEffect();
     view.effect = effect;
 }
 
@@ -138,21 +148,6 @@ void FLWApplyGlassHighlight(UIView *view, CGFloat cornerRadius) {
     if (!view) return;
     view.layer.cornerRadius = cornerRadius;
     view.layer.masksToBounds = YES;
-
-    // 极淡的白色高光描边，模拟液态玻璃边缘的折射亮线
     view.layer.borderWidth = 0.6;
-    view.layer.borderColor = [UIColor colorWithWhite:1.0 alpha:0.45].CGColor;
-
-    // 顶部高光：一条从上到下的白色渐变，让玻璃上缘更亮（增强立体质感）
-    static NSString *const kHighlightKey = @"flw_glass_highlight";
-    if (!objc_getAssociatedObject(view, (__bridge const void *)kHighlightKey)) {
-        CAGradientLayer *gloss = [CAGradientLayer layer];
-        gloss.colors = @[(__bridge id)[UIColor colorWithWhite:1.0 alpha:0.28].CGColor,
-                         (__bridge id)[UIColor colorWithWhite:1.0 alpha:0.0].CGColor];
-        gloss.locations = @[@0.0, @0.5];
-        gloss.frame = view.bounds;
-        [view.layer insertSublayer:gloss atIndex:0];
-        objc_setAssociatedObject(view, (__bridge const void *)kHighlightKey, gloss,
-                                 OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    }
+    view.layer.borderColor = [UIColor colorWithWhite:1.0 alpha:0.55].CGColor;
 }

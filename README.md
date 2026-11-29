@@ -3,7 +3,7 @@
 > iOS 版 **3D 悬浮窗**，移植自 [B站演示的安卓版](https://bili2233.cn/IXGtUEA)（AIDE Pro + ImGui + Vulkan 工程）。
 > 重点：**3D 透视悬浮窗** + **iOS 原生液态玻璃（Liquid Glass）底部 Tab / 滑块** + 丝滑动画 + 横竖屏自适应 + 模块化可扩展。
 
-当前版本：**0.0.1**
+当前版本：**0.0.1（修复版，v0.0.1 重新发布）**
 
 ---
 
@@ -136,3 +136,25 @@ export THEOS=~/theos
 - 安卓原版思路来自 [Deepseek 写的 3D 悬浮窗（B站）](https://bili2233.cn/IXGtUEA)
 - 液态玻璃 API 参考 [Apple Developer Documentation](https://developer.apple.com/documentation/uikit/uiglasseffect)
 - 配图版权归原作者，仅作界面演示；商用请替换为有授权素材。
+
+
+---
+
+## v0.0.1 修复版说明（本次重新发布）
+
+> 首版发布后收到反馈：dylib 崩溃、UI 与视频不符、底部 Tab 无液态玻璃、IPA 是悬浮窗而非全屏。本次已全部修复：
+
+| 问题 | 根因 | 修复 |
+|------|------|------|
+| **dylib 崩溃** | `objc_msgSend` 用错误函数指针传 `CAFrameRateRange` 结构体（arm64 调用约定被破坏）；`UIGlassContainerEffect` 直接 `performSelector:@selector(effect)` 无保护 | 改用 `NSInvocation` + `@try` 安全传参；所有动态调用先做存在性检查，失败安全降级 |
+| **UI 完全不像** | 用屏幕相对 frame + 简化占位图，与安卓 1000×600 固定画布布局不符 | **1:1 复刻** `Window3D.h`：固定 1000×600 画布、侧栏 232px、三张主题卡、外观/界面风格双卡、全部坐标照搬；**从安卓源码提取真实立绘**内嵌（3 张 476×304 JPEG） |
+| **液态玻璃不显示** | `UIGlassEffectStyle` 枚举 clear=0/regular=1，之前传 0 得到「清透」几乎不可见；Tab 里没有嵌套 `UIVisualEffectView(UIGlassEffect)` | 改用 `init`（默认 regular 标准玻璃）；**每个 Tab 都是独立的 `UIVisualEffectView(UIGlassEffect)` 嵌套进 `UIGlassContainerEffect.contentView`**，系统才能融合渲染；仅 iOS 26/27 使用原生液态玻璃 |
+| **IPA 是悬浮窗** | AppDelegate 直接用了 `FLWFloatingWindow` | 新增 `FLWFullscreenVC`，IPA 根控制器全屏展示面板；悬浮窗仅由 dylib 版提供 |
+
+### 本次改动文件
+- `source/FLWPanelView.m` — 完全重写为 CoreGraphics 1:1 复刻 + 真实立绘 + 原生玻璃 Tab
+- `source/FLWFloatingWindow.m` — 崩溃修复 + 对齐安卓 UpdateCam 缩放
+- `source/FLWGlass.m` — 崩溃修复 + regular 玻璃修正 + 仅 iOS 26/27 原生
+- `include/FLWImages.h` — 内嵌三张真实立绘（从安卓 images.h 提取）
+- `App/FLWFullscreenVC.{h,m}` — 新增全屏控制器
+- `App/AppDelegate.m` — IPA 改为全屏

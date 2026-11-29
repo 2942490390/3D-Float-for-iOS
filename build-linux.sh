@@ -51,7 +51,7 @@ cp output/libFLW3DFloat.dylib /tmp/debbuild/Library/MobileSubstrate/DynamicLibra
 dpkg-deb --build /tmp/debbuild output/com.3dfloat.ios_0.0.1_iphoneos-arm.deb >/dev/null
 
 info "编译 App 并打包 IPA ..."
-for f in App/main.m App/AppDelegate.m $COMPILE_SRC; do
+for f in App/main.m App/AppDelegate.m App/FLWFullscreenVC.m $COMPILE_SRC; do
   clang "${CFLAGS[@]}" "$f" -o "/tmp/flw_app_obj/$(basename $f .m).o"
 done
 clang -target "$TARGET" -isysroot "$SDK" -fobjc-arc -fobjc-runtime=ios-13.0 -fuse-ld=lld \
