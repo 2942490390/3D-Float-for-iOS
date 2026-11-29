@@ -2,16 +2,20 @@
 //  FLWFullscreenVC.m
 //  3D Float for iOS (IPA 全屏版)
 //
-//  全屏承载 3D 面板：
-//   - 面板以明显 3D 角度倾斜 + 透视 + 呼吸摆动（与视频一致）
-//   - 尺寸按屏幕自适应，横竖屏切换实时重算
-//   - 液态玻璃：panel alpha 恒 1，玻璃视图父级无 mask
+//  IPA 全屏版：
+//   · 悬浮面板以明显 3D 倾斜 + 透视 + 呼吸摆动展示（与参考图一致）
+//   · ★ 悬浮窗背后没有黑色背景：全透明，无 glow、无阴影矩形
+//   · ★ 底部导航栏是【独立】的液态玻璃控件 FLWBottomNavBar（视觉/设置/主题），
+//     与 3D 面板分离，点击带淡入过渡动画切换页面
+//   · 面板背景图片叠底透明度可调（默认全透明）
+//   · 横竖屏自适应
 //
 
 #import "FLWFullscreenVC.h"
 #import "FLWPanelView.h"
 #import "FLW3DCamera.h"
 #import "FLWGlass.h"
+#import "FLWBottomNavBar.h"
 
 static const CGFloat kDefaultYaw   = -0.38;
 static const CGFloat kDefaultPitch =  0.10;
@@ -27,16 +31,15 @@ static const CGFloat kDefaultPitch =  0.10;
 @property (nonatomic,strong) FLWPanelView *panel;
 @property (nonatomic,strong) UIView *stage;
 @property (nonatomic,strong) FLW3DCamera *cam;
+@property (nonatomic,strong) FLWBottomNavBar *navBar;
 @end
 
 @implementation FLWFullscreenVC
 
 - (void)viewDidLoad {
     [super viewDidLoad];
-    self.view.backgroundColor=[UIColor colorWithRed:0.09 green:0.10 blue:0.13 alpha:1.0];
-
-    [self addGlowAt:CGPointMake(0.2,0.15) color:[UIColor colorWithRed:0.23 green:0.48 blue:0.94 alpha:0.25] radius:180];
-    [self addGlowAt:CGPointMake(0.85,0.85) color:[UIColor colorWithRed:0.54 green:0.36 blue:0.94 alpha:0.20] radius:160];
+    // ★ 背后无黑色背景：全透明
+    self.view.backgroundColor=[UIColor clearColor];
 
     _cam=[[FLW3DCamera alloc] init];
     _appear=0; _time=0;
@@ -46,23 +49,27 @@ static const CGFloat kDefaultPitch =  0.10;
     self.stage.backgroundColor=[UIColor clearColor];
     [self.view addSubview:self.stage];
 
-    UIView *shadow=[[UIView alloc] init];
-    shadow.backgroundColor=[[UIColor blackColor] colorWithAlphaComponent:0.22];
-    shadow.layer.cornerRadius=28;
-    shadow.layer.shadowColor=[UIColor blackColor].CGColor;
-    shadow.layer.shadowOpacity=0.4; shadow.layer.shadowRadius=30;
-    shadow.userInteractionEnabled=NO;
-    shadow.tag=99;
-    [self.stage addSubview:shadow];
-
     self.panel=[[FLWPanelView alloc] initWithFrame:CGRectZero];
     self.panel.layer.anchorPoint=CGPointMake(0.5,0.5);
-    self.panel.alpha=1.0;   // 保护液态玻璃
+    self.panel.alpha=1.0;
+    // IPA 版隐藏侧栏，用独立底部导航栏
+    self.panel.showSidebar=NO;
     [self.stage addSubview:self.panel];
+
+    __weak typeof(self) weakSelf=self;
+    self.panel.onPageChanged=^(NSInteger idx){ __strong typeof(weakSelf) s=weakSelf; if(s){ [s.navBar setSelectedIndex:idx animated:YES]; } };
+    self.panel.onClose=^{ __strong typeof(weakSelf) s=weakSelf; if(s){ [s navHide]; } };
+    self.panel.onExit=^{ __strong typeof(weakSelf) s=weakSelf; if(s){ [s navExit]; } };
+    self.panel.onReset=^{ __strong typeof(weakSelf) s=weakSelf; if(s){ s->_yaw=kDefaultYaw; s->_pitch=kDefaultPitch; s->_vyaw=s->_vpitch=0; } };
 
     UIPanGestureRecognizer *pan=[[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(handlePan:)];
     pan.delegate=self; pan.cancelsTouchesInView=NO;
     [self.stage addGestureRecognizer:pan];
+
+    // 独立液态玻璃底部导航栏（与悬浮面板分离）
+    self.navBar=[[FLWBottomNavBar alloc] init];
+    self.navBar.onSelect=^(NSInteger idx){ __strong typeof(weakSelf) s=weakSelf; if(s){ [s.panel selectModuleAtIndex:idx animated:YES]; } };
+    [self.view addSubview:self.navBar];
 
     [[NSNotificationCenter defaultCenter] addObserver:self
         selector:@selector(orientationChanged:) name:UIDeviceOrientationDidChangeNotification object:nil];
@@ -70,29 +77,29 @@ static const CGFloat kDefaultPitch =  0.10;
 
 - (void)dealloc { [[NSNotificationCenter defaultCenter] removeObserver:self]; }
 
-- (void)addGlowAt:(CGPoint)pos color:(UIColor*)c radius:(CGFloat)r {
-    UIView *g=[[UIView alloc] initWithFrame:CGRectMake(pos.x*self.view.bounds.size.width-r,
-        pos.y*self.view.bounds.size.height-r,2*r,2*r)];
-    g.layer.cornerRadius=r;
-    g.backgroundColor=[c colorWithAlphaComponent:0.35];
-    g.alpha=0.6;
-    [self.view insertSubview:g atIndex:0];
+- (void)navHide {
+    [UIView animateWithDuration:0.28 animations:^{ self.panel.alpha=0; self.navBar.alpha=0; }
+                     completion:^(BOOL f){ dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(0.8*NSEC_PER_SEC)),dispatch_get_main_queue(),^{
+                         [UIView animateWithDuration:0.28 animations:^{ self.panel.alpha=1; self.navBar.alpha=1; }]; }); }];
+}
+- (void)navExit {
+    UIAlertController *ac=[UIAlertController alertControllerWithTitle:@"退出菜单" message:@"确定要退出 3D Float 吗？" preferredStyle:UIAlertControllerStyleAlert];
+    [ac addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+    [ac addAction:[UIAlertAction actionWithTitle:@"退出" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *a){ exit(0); }]];
+    [self presentViewController:ac animated:YES completion:nil];
 }
 
-- (void)viewDidAppear:(BOOL)animated {
-    [super viewDidAppear:animated];
-    [self startLoop];
-}
-- (void)viewWillDisappear:(BOOL)animated {
-    [super viewWillDisappear:animated];
-    [_link invalidate]; _link=nil;
-}
+- (void)viewDidAppear:(BOOL)animated { [super viewDidAppear:animated]; [self startLoop]; }
+- (void)viewWillDisappear:(BOOL)animated { [super viewWillDisappear:animated]; [_link invalidate]; _link=nil; }
 - (void)viewDidLayoutSubviews {
     [super viewDidLayoutSubviews];
     self.stage.frame=self.view.bounds;
-}
-- (void)orientationChanged:(NSNotification *)n {
-    dispatch_async(dispatch_get_main_queue(),^{ [self.view setNeedsLayout]; });
+    // 底部导航栏：宽度自适应，安全区适配
+    CGFloat w=MIN(self.view.bounds.size.width-32,420);
+    CGFloat h=64;
+    CGFloat bottom=MAX(24, self.view.safeAreaInsets.bottom+12);
+    self.navBar.frame=CGRectMake((self.view.bounds.size.width-w)/2,
+                                 self.view.bounds.size.height-bottom-h, w, h);
 }
 
 #pragma mark - 触摸
@@ -103,21 +110,21 @@ static const CGFloat kDefaultPitch =  0.10;
     BOOL inside=onPlane&&u>=0&&u<=1000&&v>=0&&v<=600;
     if (g.state==UIGestureRecognizerStateBegan) {
         _pressing=YES; _movedFar=NO; _pressAt=loc; _lastMouse=loc;
-        _pressId=inside?[self.panel hitTestAtLogicPoint:CGPointMake(u,v)]:-1;
+        _pressId=inside?[self.panel hitTestAtLogicPoint:CGPointMake(u,v)]:FLWCtrlNone;
         _vyaw=_vpitch=0;
     }
     CGPoint d=CGPointMake(loc.x-_lastMouse.x,loc.y-_lastMouse.y);
     _lastMouse=loc;
     if (_pressing&&!_movedFar&&fabs(loc.x-_pressAt.x)+fabs(loc.y-_pressAt.y)>16) {
         _movedFar=YES;
-        if (!(_pressId==FLWCtrlRot||(_pressId>=FLWCtrlS0&&_pressId<=FLWCtrlS3))) _pressId=-1;
+        if (!(_pressId==FLWCtrlRot||(_pressId>=FLWCtrlS0&&_pressId<=FLWCtrlS3)||_pressId==FLWCtrlFPS)) _pressId=FLWCtrlNone;
     }
     if (_pressing) {
         if (_pressId==FLWCtrlRot) {
             [self.panel applySpinAtLogicPoint:CGPointMake(u,v)];
-        } else if (_pressId>=FLWCtrlS0&&_pressId<=FLWCtrlS3) {
-            [self applySlider:_pressId u:u];
-        } else if (_pressId==-1) {
+        } else if ((_pressId>=FLWCtrlS0&&_pressId<=FLWCtrlS3)||_pressId==FLWCtrlFPS) {
+            [self.panel dragSlider:_pressId atLogicPoint:CGPointMake(u,v)];
+        } else if (_pressId==FLWCtrlNone) {
             CGFloat f=0.0035*(0.4+self.panel.spin);
             _yaw=MAX(-1.25,MIN(1.25,_yaw+d.x*f));
             _pitch=MAX(-0.75,MIN(0.75,_pitch+d.y*f));
@@ -127,18 +134,14 @@ static const CGFloat kDefaultPitch =  0.10;
         }
     }
     if (g.state==UIGestureRecognizerStateEnded||g.state==UIGestureRecognizerStateCancelled) {
-        if (_pressing&&!_movedFar&&_pressId!=-1) [self.panel activateControl:_pressId];
-        _pressing=NO; _pressId=-1;
+        if (_pressing&&!_movedFar&&_pressId!=FLWCtrlNone) [self.panel activateControl:_pressId];
+        _pressing=NO; _pressId=FLWCtrlNone;
     }
 }
-- (void)applySlider:(NSInteger)pid u:(CGFloat)u {
-    if (pid<FLWCtrlS0||pid>FLWCtrlS2) return;
-    CGFloat x0=246+18,x1=604-18;
-    CGFloat t=MAX(0,MIN(1,(u-x0)/(x1-x0)));
-    if (pid==FLWCtrlS0) self.panel.menuSize=0.80+0.35*t;
-    if (pid==FLWCtrlS1) self.panel.fontScale=0.85+0.60*t;
-    if (pid==FLWCtrlS2) { self.panel.alpha=0.35+0.65*t; self.panel.baseAlpha=self.panel.alpha; }
-    [self.panel setNeedsDisplay];
+
+- (BOOL)gestureRecognizer:(UIGestureRecognizer *)gr shouldReceiveTouch:(UITouch *)touch {
+    if ([touch.view isDescendantOfView:self.navBar]) return NO;
+    return YES;
 }
 
 #pragma mark - 循环
@@ -172,26 +175,24 @@ static const CGFloat kDefaultPitch =  0.10;
     [self.cam updateYaw:wy pitch:wp];
 
     CGSize sz=self.stage.bounds.size;
-    // 全屏自适应：横屏用高度约束，竖屏用宽度约束
     CGFloat landscape = sz.width >= sz.height ? 1 : 0;
-    CGFloat availW = sz.width  * (landscape ? 0.78 : 0.96);
-    CGFloat availH = sz.height * (landscape ? 0.84 : 0.62);
+    CGFloat availW = sz.width  * (landscape ? 0.80 : 0.96);
+    CGFloat availH = sz.height * (landscape ? 0.80 : 0.60);
     CGFloat k=MIN(availW/1000.0, availH/600.0)*self.panel.menuSize;
     self.cam.panelSize=CGSizeMake(1000,600);
     self.cam.dist=1100;
     self.cam.focal=self.cam.dist*k*(0.78+0.22*a);
-    self.cam.center=CGPointMake(sz.width*0.5, sz.height*0.5+sin(_time*1.25)*4);
+    CGFloat centerY=sz.height*0.5+sin(_time*1.25)*4;
+    // 给底部导航栏留出空间
+    centerY -= (self.navBar.bounds.size.height+30)*0.5;
+    self.cam.center=CGPointMake(sz.width*0.5, centerY);
 
     CATransform3D t=[self.cam panelTransform3D];
     CGFloat s=k*(0.78+0.22*a);
     CATransform3D sc=CATransform3DMakeScale(s,s,1);
     self.panel.layer.transform=CATransform3DConcat(t,sc);
     self.panel.center=self.cam.center;
-    self.panel.alpha=1.0;   // ★ 保护液态玻璃
-
-    UIView *shadow=[self.stage viewWithTag:99];
-    shadow.center=CGPointMake(self.cam.center.x,self.cam.center.y+26*s);
-    shadow.bounds=CGRectMake(0,0,1000*s*0.92,600*s*0.86);
-    shadow.alpha=0.5*a;
+    self.panel.alpha=1.0;   // 保护液态玻璃
 }
+- (void)orientationChanged:(NSNotification *)n { dispatch_async(dispatch_get_main_queue(),^{ [self.view setNeedsLayout]; }); }
 @end

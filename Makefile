@@ -15,6 +15,7 @@ FLW3DFloat_FILES = Tweak.xm \
                    source/FLWGlassSlider.m \
                    source/FLWPanelView.m \
                    source/FLWFloatingWindow.m \
+                   source/FLWBottomNavBar.m \
                    source/modules/FLWDefaultModules.m
 
 # 搜索路径

@@ -27,7 +27,8 @@ mkdir -p output /tmp/flw_obj /tmp/flw_app_obj
 info(){ echo -e "\033[36m[build]\033[0m $*"; }
 
 COMPILE_SRC="source/FLW3DCamera.m source/FLWGlass.m source/FLWGlassSlider.m \
-             source/FLWPanelView.m source/FLWFloatingWindow.m source/modules/FLWDefaultModules.m"
+             source/FLWPanelView.m source/FLWFloatingWindow.m source/FLWBottomNavBar.m \
+             source/modules/FLWDefaultModules.m"
 
 info "编译核心模块 ..."
 for f in $COMPILE_SRC; do
