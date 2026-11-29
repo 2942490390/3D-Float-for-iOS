@@ -158,3 +158,26 @@ export THEOS=~/theos
 - `include/FLWImages.h` — 内嵌三张真实立绘（从安卓 images.h 提取）
 - `App/FLWFullscreenVC.{h,m}` — 新增全屏控制器
 - `App/AppDelegate.m` — IPA 改为全屏
+
+
+---
+
+## v0.0.1 b2（本次重新发布 · 完整修复）
+
+> 反馈："完全不是一样的效果"。逐帧分析 B 站视频后，定位并修复如下：
+
+| 反馈 | 真正根因 | 修复 |
+|------|----------|------|
+| **3D 悬浮窗不像视频** | 面板 yaw/pitch 初始为 **0**、摆动仅 ±0.03rad，看起来是**平面**；而视频里面板是**明显倾斜(~-22°)+强透视+呼吸摆动** | 默认 `yaw=-0.38/pitch=0.10`、摆动 ±0.12rad、`dist=1100` 增强透视；松手后惯性衰减自动回默认姿态；IPA 全屏版与 dylib 悬浮版**姿态完全一致** |
+| **液态玻璃没有** | Apple 规定：`UIVisualEffectView` **或其任意父视图 alpha<1、或父视图设 mask/masksToBounds → 玻璃完全不渲染**。旧版 panel 上有 alpha 动画和 masksToBounds，且 UI 直接画在 panel 上盖住了玻璃 | **分层重构**：`panel(透明/无mask/alpha=1) → [玻璃底材, 绘制画布canvas, 底部Tab玻璃]`；圆角只加在玻璃自身；入场淡入改用 transform 缩放而非 alpha |
+| **宽高写死** | 面板与 Tab 用固定像素坐标 | 缩放系数 `k` 按屏幕可用区域计算：**横屏用高度约束、竖屏用宽度约束**，横竖屏切换实时重算；Tab 按 canvas 比例布局 |
+| **没有图标** | 之前 IPA/deb 无图标 | 新增 `assets/AppIcon-1024.png` / `AppIcon-180.png`， IPA 设为 AppIcon、deb 内置图标 |
+| **dylib 崩溃** | objc_msgSend 传结构体 + 未检查选择器 | NSInvocation + @try + 返回类型检查（保留） |
+
+### 液态玻璃实现（按你的要求）
+- **SwiftUI**：`.glassEffect(.regular.interactive())`
+- **UIKit/OC（本工程）**：`UIGlassEffect` + `UIGlassContainerEffect`（iOS 26+），运行时按类名/选择器动态调用，一份二进制兼容新旧系统；
+- **老系统**：退回 `UIBlurEffect(systemChromeMaterialLight)` 普通毛玻璃。
+- 枚举已核对：`UIGlassEffectStyle.regular=0 / clear=1`。
+
+图标生成脚本：`assets/gen_icon.py`（可复现）。

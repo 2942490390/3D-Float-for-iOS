@@ -8,6 +8,16 @@
     <key>CFBundleVersion</key><string>0.0.1</string>
     <key>CFBundleShortVersionString</key><string>0.0.1</string>
     <key>CFBundleExecutable</key><string>FLW3DFloat</string>
+    <key>CFBundleIconFile</key><string>AppIcon.png</string>
+    <key>CFBundleIcons</key>
+    <dict>
+        <key>CFBundlePrimaryIcon</key>
+        <dict>
+            <key>CFBundleIconFiles</key>
+            <array><string>AppIcon.png</string></array>
+            <key>UIPrerenderedIcon</key><false/>
+        </dict>
+    </dict>
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>UILaunchStoryboardName</key><string></string>
     <key>UISupportedInterfaceOrientations</key>

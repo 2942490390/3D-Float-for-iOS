@@ -38,10 +38,26 @@ static UIColor *FLWAccent(CGFloat a){ return FLWRGB(52,128,240,a); }
 static UIColor *FLWInk(CGFloat a){ return FLWRGB(28,34,48,a); }
 static UIColor *FLWMuted(CGFloat a){ return FLWRGB(112,124,144,a); }
 
+#pragma mark - 绘制画布（纯 UIView，叠在玻璃之上）
+// ★ 液态玻璃层级修正：面板 UI 必须画在玻璃视图【之上】的独立子视图里。
+//  若直接画在面板自身 layer（drawRect），玻璃作为 subview 会盖住并模糊整个 UI；
+//  而父视图若设 masksToBounds 又会让玻璃失效。故分层：
+//    panel(root, 透明, 无 mask) -> [glassBg, canvas(绘制UI), tabGlass]
+@interface FLWCanvasView : UIView
+@property (nonatomic, copy) void (^drawBlock)(CGContextRef ctx);
+@end
+@implementation FLWCanvasView
+- (void)drawRect:(CGRect)r {
+    CGContextRef ctx = UIGraphicsGetCurrentContext();
+    if (ctx && self.drawBlock) self.drawBlock(ctx);
+}
+@end
+
 @interface FLWPanelView ()
 @property (nonatomic, strong) UIVisualEffectView *tabGlass;   // 底部液态玻璃
 @property (nonatomic, strong) NSMutableArray<UIView *> *tabItems;
 @property (nonatomic, strong) NSArray<UIImage *> *themeImages;
+@property (nonatomic, strong) FLWCanvasView *canvas;          // 绘制 UI 的画布
 @end
 
 @implementation FLWPanelView {
@@ -57,8 +73,12 @@ static UIColor *FLWMuted(CGFloat a){ return FLWRGB(112,124,144,a); }
     self = [super initWithFrame:CGRectMake(0, 0, 1000, 600)];
     if (self) {
         self.backgroundColor = [UIColor clearColor];
-        self.layer.cornerRadius = 22;
-        self.layer.masksToBounds = YES;
+        // ★ 液态玻璃关键：面板自身绝不能 masksToBounds / 圆角裁剪，
+        //   否则作为子视图的 UIVisualEffectView(液态玻璃) 会被系统判定失效而不渲染。
+        //   圆角面板背景改由 drawRect 里自绘圆角矩形实现（见 drawWindowBg）。
+        self.layer.masksToBounds = NO;
+        self.layer.cornerRadius = 0;
+        self.alpha = 1.0;   // 面板 alpha 必须保持 1
         _menuSize = 1.0; _fontScale = 1.0; _alpha = 1.0; _baseAlpha = 1.0;
         _lightGlass = YES; _spin = 0.35; _theme = 0;
         _rain = YES; _enable3d = YES; _blurStyle = YES; _enable3dSelf = YES;
@@ -77,10 +97,11 @@ static UIColor *FLWMuted(CGFloat a){ return FLWRGB(112,124,144,a); }
         }
         self.themeImages=imgs;
 
+        // 层级：0=玻璃底材, 1=绘制画布, 2=底部Tab玻璃
         [self buildGlassBackground];
+        [self buildCanvas];
         [self buildBottomTab];
 
-        self.contentMode = UIViewContentModeRedraw;
         self.modules = @[[FLWVisualModule new], [FLWSettingsModule new], [FLWThemeModule new]];
         [self rebuildTabs];
         _selectedIndex = 2;
@@ -90,13 +111,40 @@ static UIColor *FLWMuted(CGFloat a){ return FLWRGB(112,124,144,a); }
 
 - (CGSize)canvasSize { return CGSizeMake(1000, 600); }
 
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    // 玻璃底材与画布都铺满面板（面板逻辑尺寸固定 1000x600，外部 transform 缩放）
+    for (UIView *v in self.subviews) {
+        if (v == self.tabGlass) continue;
+        v.frame = self.bounds;
+    }
+}
+
 - (void)buildGlassBackground {
-    // iOS 26 原生液态玻璃作为面板底材
+    // iOS 26 原生液态玻璃作为面板底材（在画布之下）
     UIVisualEffectView *glass = FLWGlassEffectView(FLWGlassStyleRegular, NO, nil);
     glass.frame = self.bounds;
     glass.autoresizingMask = UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight;
+    // 圆角施加在玻璃自身（合法），不施加在父视图 panel
+    glass.layer.cornerRadius = 22;
+    glass.layer.masksToBounds = YES;
+    glass.layer.borderWidth = 0.6;
+    glass.layer.borderColor = [UIColor colorWithWhite:1.0 alpha:0.5].CGColor;
     [self insertSubview:glass atIndex:0];
-    FLWApplyGlassHighlight(self, 22);
+}
+
+- (void)buildCanvas {
+    __weak typeof(self) weakSelf = self;
+    self.canvas = [[FLWCanvasView alloc] initWithFrame:self.bounds];
+    self.canvas.backgroundColor = [UIColor clearColor];
+    self.canvas.userInteractionEnabled = NO;   // 触摸由外层 pan 统一处理
+    self.canvas.autoresizingMask = UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight;
+    self.canvas.drawBlock = ^(CGContextRef ctx) {
+        __strong typeof(weakSelf) s = weakSelf;
+        if (!s) return;
+        [s drawContent:ctx];
+    };
+    [self addSubview:self.canvas];
 }
 
 - (void)buildBottomTab {
@@ -166,16 +214,28 @@ static UIColor *FLWMuted(CGFloat a){ return FLWRGB(112,124,144,a); }
 }
 
 #pragma mark - 绘制（对齐安卓 BuildContent）
-- (void)drawRect:(CGRect)rect {
-    CGContextRef ctx = UIGraphicsGetCurrentContext();
+- (void)drawContent:(CGContextRef)ctx {
     if (!ctx) return;
-    CGFloat ts = _fontScale;   // 字体缩放
+    // 面板圆角背景：让玻璃透出，同时给内容一层极淡的浅雾（视频里是半透明白）
+    CGRect card = CGRectMake(0, 0, 1000, 600);
+    UIBezierPath *bp = [UIBezierPath bezierPathWithRoundedRect:card cornerRadius:22];
+    CGContextSetFillColorWithColor(ctx, [UIColor colorWithWhite:0.98 alpha:0.42].CGColor);
+    CGContextAddPath(ctx, bp.CGPath); CGContextFillPath(ctx);
 
+    CGFloat ts = _fontScale;   // 字体缩放
     [self drawWindowBg:ctx];
     [self drawSidebar:ctx ts:ts];
     // 内容页：主题页或视觉/设置页
     if (_selectedIndex==2) [self drawThemePage:ctx ts:ts];
     else [self drawSimplePage:ctx ts:ts];
+}
+
+- (void)refresh {
+    [self.canvas setNeedsDisplay];
+}
+- (void)setNeedsDisplay {
+    [super setNeedsDisplay];
+    [self.canvas setNeedsDisplay];
 }
 
 - (void)drawWindowBg:(CGContextRef)ctx {

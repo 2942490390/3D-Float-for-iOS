@@ -3,15 +3,18 @@
 //  3D Float for iOS (IPA 全屏版)
 //
 //  全屏承载 3D 面板：
-//   - 面板固定 1000x600 逻辑画布，按屏幕安全区等比缩放铺满
-//   - CATransform3D 透视旋转，拖拽旋转 + 惯性 + 呼吸摆动
-//   - 触摸命中经相机反投影映射到面板逻辑坐标（与悬浮窗版一致）
+//   - 面板以明显 3D 角度倾斜 + 透视 + 呼吸摆动（与视频一致）
+//   - 尺寸按屏幕自适应，横竖屏切换实时重算
+//   - 液态玻璃：panel alpha 恒 1，玻璃视图父级无 mask
 //
 
 #import "FLWFullscreenVC.h"
 #import "FLWPanelView.h"
 #import "FLW3DCamera.h"
 #import "FLWGlass.h"
+
+static const CGFloat kDefaultYaw   = -0.38;
+static const CGFloat kDefaultPitch =  0.10;
 
 @interface FLWFullscreenVC () <UIGestureRecognizerDelegate> {
     CGFloat _yaw,_pitch,_vyaw,_vpitch,_appear,_time;
@@ -32,18 +35,17 @@
     [super viewDidLoad];
     self.view.backgroundColor=[UIColor colorWithRed:0.09 green:0.10 blue:0.13 alpha:1.0];
 
-    // 背景氛围光晕
     [self addGlowAt:CGPointMake(0.2,0.15) color:[UIColor colorWithRed:0.23 green:0.48 blue:0.94 alpha:0.25] radius:180];
     [self addGlowAt:CGPointMake(0.85,0.85) color:[UIColor colorWithRed:0.54 green:0.36 blue:0.94 alpha:0.20] radius:160];
 
     _cam=[[FLW3DCamera alloc] init];
-    _appear=0; _time=0; _yaw=_pitch=_vyaw=_vpitch=0;
+    _appear=0; _time=0;
+    _yaw=kDefaultYaw; _pitch=kDefaultPitch; _vyaw=_vpitch=0;
 
     self.stage=[[UIView alloc] initWithFrame:self.view.bounds];
     self.stage.backgroundColor=[UIColor clearColor];
     [self.view addSubview:self.stage];
 
-    // 阴影
     UIView *shadow=[[UIView alloc] init];
     shadow.backgroundColor=[[UIColor blackColor] colorWithAlphaComponent:0.22];
     shadow.layer.cornerRadius=28;
@@ -55,12 +57,18 @@
 
     self.panel=[[FLWPanelView alloc] initWithFrame:CGRectZero];
     self.panel.layer.anchorPoint=CGPointMake(0.5,0.5);
+    self.panel.alpha=1.0;   // 保护液态玻璃
     [self.stage addSubview:self.panel];
 
     UIPanGestureRecognizer *pan=[[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(handlePan:)];
     pan.delegate=self; pan.cancelsTouchesInView=NO;
     [self.stage addGestureRecognizer:pan];
+
+    [[NSNotificationCenter defaultCenter] addObserver:self
+        selector:@selector(orientationChanged:) name:UIDeviceOrientationDidChangeNotification object:nil];
 }
+
+- (void)dealloc { [[NSNotificationCenter defaultCenter] removeObserver:self]; }
 
 - (void)addGlowAt:(CGPoint)pos color:(UIColor*)c radius:(CGFloat)r {
     UIView *g=[[UIView alloc] initWithFrame:CGRectMake(pos.x*self.view.bounds.size.width-r,
@@ -82,6 +90,9 @@
 - (void)viewDidLayoutSubviews {
     [super viewDidLayoutSubviews];
     self.stage.frame=self.view.bounds;
+}
+- (void)orientationChanged:(NSNotification *)n {
+    dispatch_async(dispatch_get_main_queue(),^{ [self.view setNeedsLayout]; });
 }
 
 #pragma mark - 触摸
@@ -107,12 +118,12 @@
         } else if (_pressId>=FLWCtrlS0&&_pressId<=FLWCtrlS3) {
             [self applySlider:_pressId u:u];
         } else if (_pressId==-1) {
-            CGFloat f=0.0030*(0.4+self.panel.spin);
-            _yaw=MAX(-0.95,MIN(0.95,_yaw+d.x*f));
-            _pitch=MAX(-0.55,MIN(0.55,_pitch+d.y*f));
+            CGFloat f=0.0035*(0.4+self.panel.spin);
+            _yaw=MAX(-1.25,MIN(1.25,_yaw+d.x*f));
+            _pitch=MAX(-0.75,MIN(0.75,_pitch+d.y*f));
             CGPoint vel=[g velocityInView:self.stage];
-            _vyaw=MAX(-5,MIN(5,vel.x*0.0030));
-            _vpitch=MAX(-5,MIN(5,vel.y*0.0030));
+            _vyaw=MAX(-6,MIN(6,vel.x*0.0035));
+            _vpitch=MAX(-6,MIN(6,vel.y*0.0035));
         }
     }
     if (g.state==UIGestureRecognizerStateEnded||g.state==UIGestureRecognizerStateCancelled) {
@@ -148,32 +159,39 @@
         _yaw+=_vyaw*dt; _pitch+=_vpitch*dt;
         CGFloat damp=pow(0.0015,dt);
         _vyaw*=damp; _vpitch*=damp;
-        _yaw=MAX(-0.95,MIN(0.95,_yaw)); _pitch=MAX(-0.55,MIN(0.55,_pitch));
+        _yaw=MAX(-1.25,MIN(1.25,_yaw)); _pitch=MAX(-0.75,MIN(0.75,_pitch));
+        if (fabs(_vyaw)<0.02 && fabs(_vpitch)<0.02) {
+            _yaw += (kDefaultYaw-_yaw)*MIN(1,dt*0.35);
+            _pitch += (kDefaultPitch-_pitch)*MIN(1,dt*0.35);
+        }
     }
 
-    CGFloat amp=self.panel.enable3dSelf?(0.3+self.panel.spin):0;
-    CGFloat wy=_yaw+sin(_time*0.55)*0.045*amp;
-    CGFloat wp=_pitch+cos(_time*0.72)*0.020*amp;
+    CGFloat amp=self.panel.enable3dSelf?(0.35+self.panel.spin):0;
+    CGFloat wy=_yaw+sin(_time*0.55)*0.12*amp;
+    CGFloat wp=_pitch+cos(_time*0.72)*0.05*amp;
     [self.cam updateYaw:wy pitch:wp];
 
     CGSize sz=self.stage.bounds.size;
-    // 全屏：尽量占满，保留少量边距
-    CGFloat k=MIN(sz.width*0.96/1000,sz.height*0.90/600)*self.panel.menuSize;
+    // 全屏自适应：横屏用高度约束，竖屏用宽度约束
+    CGFloat landscape = sz.width >= sz.height ? 1 : 0;
+    CGFloat availW = sz.width  * (landscape ? 0.78 : 0.96);
+    CGFloat availH = sz.height * (landscape ? 0.84 : 0.62);
+    CGFloat k=MIN(availW/1000.0, availH/600.0)*self.panel.menuSize;
     self.cam.panelSize=CGSizeMake(1000,600);
-    self.cam.dist=1700;
-    self.cam.focal=self.cam.dist*k*(0.72+0.28*a);
-    self.cam.center=CGPointMake(sz.width*0.5,sz.height*0.5+sin(_time*1.25)*4);
+    self.cam.dist=1100;
+    self.cam.focal=self.cam.dist*k*(0.78+0.22*a);
+    self.cam.center=CGPointMake(sz.width*0.5, sz.height*0.5+sin(_time*1.25)*4);
 
     CATransform3D t=[self.cam panelTransform3D];
-    CGFloat scale=k*(0.72+0.28*a);
-    CATransform3D sc=CATransform3DMakeScale(scale,scale,1);
+    CGFloat s=k*(0.78+0.22*a);
+    CATransform3D sc=CATransform3DMakeScale(s,s,1);
     self.panel.layer.transform=CATransform3DConcat(t,sc);
     self.panel.center=self.cam.center;
-    self.panel.alpha=a*self.panel.baseAlpha;
+    self.panel.alpha=1.0;   // ★ 保护液态玻璃
 
     UIView *shadow=[self.stage viewWithTag:99];
-    shadow.center=CGPointMake(self.cam.center.x,self.cam.center.y+26*scale);
-    shadow.bounds=CGRectMake(0,0,1000*scale*0.92,600*scale*0.86);
+    shadow.center=CGPointMake(self.cam.center.x,self.cam.center.y+26*s);
+    shadow.bounds=CGRectMake(0,0,1000*s*0.92,600*s*0.86);
     shadow.alpha=0.5*a;
 }
 @end

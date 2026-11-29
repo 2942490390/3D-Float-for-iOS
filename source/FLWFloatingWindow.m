@@ -2,11 +2,17 @@
 //  FLWFloatingWindow.m
 //  3D Float for iOS
 //
-//  3D 变换与交互核心。对齐安卓 Window3D::Frame/UpdateCam/HandlePanel。
-//  ★ v0.0.1 崩溃修复：
-//    - 不再用 objc_msgSend 传结构体（NSInvocation 安全传递 preferredFrameRateRange）
-//    - 所有动态调用做存在性检查 + @try 保护
-//    - 面板用固定 1000x600 画布，由 transform.scale 缩放（对齐安卓 focal 缩放）
+//  3D 变换与交互核心。对齐安卓 Window3D::Frame / UpdateCam / HandlePanel。
+//
+//  ★★ 本次修复（v0.0.1 b2）★★
+//   1) 3D 悬浮窗 = 面板以明显角度倾斜 + 透视 + 呼吸摆动。旧版 yaw/pitch 初始为 0、
+//      摆动仅 ±0.03rad，看起来完全是平面 —— 与视频严重不符。
+//      本版默认 yaw=-0.38rad(≈-22°)、pitch=0.10rad，摆动 ±0.12rad，透视 dist≈1100。
+//   2) 液态玻璃失效根因：panel.alpha<1 / 父视图 masksToBounds 会让 UIVisualEffectView
+//      的玻璃"完全不渲染"。本版 panel.alpha 恒为 1，入场改用 transform 缩放淡入，
+//      且 panel 不再 masksToBounds；圆角由面板内部自绘实现。
+//   3) 尺寸自适应：scale k 按屏幕方向与可用区域计算，横竖屏切换实时重算。
+//   4) 崩溃修复保留：帧率区间用 NSInvocation，所有动态调用做存在性检查 + @try。
 //
 
 #import "FLWFloatingWindow.h"
@@ -14,6 +20,10 @@
 #import "FLW3DCamera.h"
 #import "FLWPanelView.h"
 #import "FLWGlass.h"
+
+// 默认 3D 姿态（视频里面板明显向右倾斜、略微后仰）
+static const CGFloat kDefaultYaw   = -0.38;   // ≈ -22°，绕 Y，右侧靠近观察者
+static const CGFloat kDefaultPitch =  0.10;   // ≈  6°，绕 X，微微后仰
 
 @interface FLWFloatingWindow () <UIGestureRecognizerDelegate> {
     CGFloat _yaw, _pitch;
@@ -28,7 +38,6 @@
     CADisplayLink *_displayLink;
     CFTimeInterval _lastTS;
 }
-
 @property (nonatomic, strong) UIWindow *floatWindow;
 @property (nonatomic, strong) UIView *container;      // 透视容器（承载面板）
 @property (nonatomic, strong) FLWPanelView *panel;
@@ -51,7 +60,8 @@
     if (self) {
         _cam=[[FLW3DCamera alloc] init];
         _appear=0; _visible=YES; _time=0;
-        _yaw=_pitch=_vyaw=_vpitch=0;
+        // 默认就是明显倾斜的 3D 姿态
+        _yaw=kDefaultYaw; _pitch=kDefaultPitch; _vyaw=_vpitch=0;
         [[NSNotificationCenter defaultCenter] addObserver:self
             selector:@selector(orientationChanged:) name:UIDeviceOrientationDidChangeNotification object:nil];
     }
@@ -75,12 +85,13 @@
 }
 - (void)showPanel {
     _visible=YES; _appear=0; _vyaw=_vpitch=0;
+    _yaw=kDefaultYaw; _pitch=kDefaultPitch;
     self.orb.hidden=YES; self.container.hidden=NO;
 }
 - (void)hidePanel {
     _visible=NO; self.container.hidden=YES; self.orb.hidden=NO;
 }
-- (void)resetView { _yaw=_pitch=_vyaw=_vpitch=0; }
+- (void)resetView { _yaw=kDefaultYaw; _pitch=kDefaultPitch; _vyaw=_vpitch=0; }
 - (void)showPanelFromVolume { [self showPanel]; }
 - (void)hidePanelFromVolume { [self hidePanel]; }
 
@@ -95,7 +106,7 @@
     self.floatWindow.rootViewController=root;
     [self.floatWindow makeKeyAndVisible];
 
-    // 投影阴影
+    // 投影阴影（在玻璃下方，独立视图）
     self.shadowView=[[UIView alloc] init];
     self.shadowView.backgroundColor=FLWShadowColor();
     self.shadowView.layer.cornerRadius=28;
@@ -110,12 +121,13 @@
     self.container.backgroundColor=[UIColor clearColor];
     [root.view addSubview:self.container];
 
-    // 面板（固定 1000x600）
+    // 面板（设计画布 1000x600，由 transform 缩放；不设 alpha/mask，保证玻璃可见）
     self.panel=[[FLWPanelView alloc] initWithFrame:CGRectZero];
     self.panel.layer.anchorPoint=CGPointMake(0.5,0.5);
+    self.panel.alpha=1.0;
     [self.container addSubview:self.panel];
 
-    // 触摸：用 pan 手势驱动旋转与控件交互
+    // 触摸：pan 手势驱动旋转与控件交互
     UIPanGestureRecognizer *pan=[[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(handlePan:)];
     pan.delegate=self;
     pan.cancelsTouchesInView=NO;
@@ -134,9 +146,12 @@ static UIColor *FLWShadowColor(void){ return [[UIColor blackColor] colorWithAlph
     CGFloat r=28;
     UIView *orb=[[UIView alloc] initWithFrame:CGRectMake(0,0,r*2,r*2)];
     orb.layer.cornerRadius=r;
+    // ★ 不在 orb 上 masksToBounds（玻璃是子视图，父视图 mask 会让玻璃失效）
     UIVisualEffectView *glass=FLWGlassEffectView(FLWGlassStyleRegular,YES,nil);
-    glass.frame=orb.bounds; glass.layer.cornerRadius=r; glass.layer.masksToBounds=YES;
-    [orb addSubview:glass]; FLWApplyGlassHighlight(orb,r);
+    glass.frame=orb.bounds;
+    glass.layer.cornerRadius=r;
+    glass.layer.masksToBounds=YES;   // 玻璃视图自身圆角，合法
+    [orb addSubview:glass];
     UIView *core=[[UIView alloc] initWithFrame:CGRectMake(r-6,r-6,12,12)];
     core.layer.cornerRadius=6; core.backgroundColor=FLWAccentColor();
     [orb addSubview:core];
@@ -150,7 +165,6 @@ static UIColor *FLWAccentColor(void){ return [UIColor colorWithRed:52/255.0 gree
 #pragma mark - 触摸（对齐安卓 HandlePanel）
 - (void)handlePan:(UIPanGestureRecognizer *)g {
     CGPoint loc=[g locationInView:self.floatWindow];
-    // 反投影到面板逻辑坐标
     CGFloat u=0,v=0;
     BOOL onPlane=[self.cam unprojectPoint:loc toU:&u v:&v];
     BOOL inside=onPlane&&u>=0&&u<=1000&&v>=0&&v<=600;
@@ -167,8 +181,7 @@ static UIColor *FLWAccentColor(void){ return [UIColor colorWithRed:52/255.0 gree
     if (_pressing && !_movedFar &&
         fabs(loc.x-_pressAt.x)+fabs(loc.y-_pressAt.y)>16) {
         _movedFar=YES;
-        // 拖过滑杆继续当作滑杆（对齐安卓），其它转为旋转
-        if (!(_pressId==FLWCtrlRot||_pressId>=FLWCtrlS0&&_pressId<=FLWCtrlS3)) _pressId=FLWCtrlNone;
+        if (!(_pressId==FLWCtrlRot||(_pressId>=FLWCtrlS0&&_pressId<=FLWCtrlS3))) _pressId=FLWCtrlNone;
     }
 
     if (_pressing) {
@@ -178,12 +191,12 @@ static UIColor *FLWAccentColor(void){ return [UIColor colorWithRed:52/255.0 gree
             [self applySlider:_pressId u:u];
         } else if (_pressId==FLWCtrlNone) {
             // 空白拖动旋转
-            CGFloat f=0.0030*(0.4+self.panel.spin);
-            _yaw=MAX(-0.95,MIN(0.95,_yaw+delta.x*f));
-            _pitch=MAX(-0.55,MIN(0.55,_pitch+delta.y*f));
+            CGFloat f=0.0035*(0.4+self.panel.spin);
+            _yaw=MAX(-1.25,MIN(1.25,_yaw+delta.x*f));
+            _pitch=MAX(-0.75,MIN(0.75,_pitch+delta.y*f));
             CGPoint vel=[g velocityInView:self.floatWindow];
-            _vyaw=MAX(-5,MIN(5,vel.x*0.0030));
-            _vpitch=MAX(-5,MIN(5,vel.y*0.0030));
+            _vyaw=MAX(-6,MIN(6,vel.x*0.0035));
+            _vpitch=MAX(-6,MIN(6,vel.y*0.0035));
         }
     }
 
@@ -200,8 +213,7 @@ static UIColor *FLWAccentColor(void){ return [UIColor colorWithRed:52/255.0 gree
         CGFloat t=MAX(0,MIN(1,(u-x0)/(x1-x0)));
         if (pid==FLWCtrlS0) self.panel.menuSize=0.80+0.35*t;
         if (pid==FLWCtrlS1) self.panel.fontScale=0.85+0.60*t;
-        if (pid==FLWCtrlS2) self.panel.alpha=0.35+0.65*t;
-        self.panel.baseAlpha=self.panel.alpha;
+        if (pid==FLWCtrlS2) { self.panel.alpha=0.35+0.65*t; self.panel.baseAlpha=self.panel.alpha; }
         [self.panel setNeedsDisplay];
     }
     // S3 帧率仅展示
@@ -216,7 +228,6 @@ static UIColor *FLWAccentColor(void){ return [UIColor colorWithRed:52/255.0 gree
 - (void)orbTapped { [self showPanel]; }
 
 - (BOOL)gestureRecognizer:(UIGestureRecognizer *)gr shouldReceiveTouch:(UITouch *)touch {
-    // 小圆点自己处理
     if (touch.view==self.orb || [touch.view isDescendantOfView:self.orb]) return NO;
     return YES;
 }
@@ -225,7 +236,6 @@ static UIColor *FLWAccentColor(void){ return [UIColor colorWithRed:52/255.0 gree
 - (void)startLoop {
     if (_displayLink) return;
     _displayLink=[CADisplayLink displayLinkWithTarget:self selector:@selector(tick:)];
-    // ★ 崩溃修复：NSInvocation 安全设置 preferredFrameRateRange
     SEL sel=NSSelectorFromString(@"setPreferredFrameRateRange:");
     if ([_displayLink respondsToSelector:sel]) {
         NSMethodSignature *sig=[_displayLink methodSignatureForSelector:sel];
@@ -257,39 +267,50 @@ static UIColor *FLWAccentColor(void){ return [UIColor colorWithRed:52/255.0 gree
         _yaw+=_vyaw*dt; _pitch+=_vpitch*dt;
         CGFloat damp=pow(0.0015,dt);
         _vyaw*=damp; _vpitch*=damp;
-        _yaw=MAX(-0.95,MIN(0.95,_yaw));
-        _pitch=MAX(-0.55,MIN(0.55,_pitch));
+        _yaw=MAX(-1.25,MIN(1.25,_yaw));
+        _pitch=MAX(-0.75,MIN(0.75,_pitch));
+        // 惯性衰减后缓慢回到默认姿态（视频里会回到初始倾斜）
+        if (fabs(_vyaw)<0.02 && fabs(_vpitch)<0.02) {
+            _yaw += (kDefaultYaw-_yaw)*MIN(1,dt*0.35);
+            _pitch += (kDefaultPitch-_pitch)*MIN(1,dt*0.35);
+        }
     }
 
-    // 相机（对齐安卓 UpdateCam）
-    CGFloat amp=self.panel.enable3dSelf?(0.3+self.panel.spin):0;
-    CGFloat wy=_yaw+sin(_time*0.55)*0.045*amp;
-    CGFloat wp=_pitch+cos(_time*0.72)*0.020*amp;
+    // 相机：明显且持续的呼吸摆动（幅度比旧版大 3 倍）
+    CGFloat amp=self.panel.enable3dSelf?(0.35+self.panel.spin):0;
+    CGFloat wy=_yaw+sin(_time*0.55)*0.12*amp;
+    CGFloat wp=_pitch+cos(_time*0.72)*0.05*amp;
     [self.cam updateYaw:wy pitch:wp];
 
-    // 尺寸缩放：安卓 k = min(sw*0.96/W, sh*0.80/H) * size_pct
+    // 尺寸自适应：按屏幕可用区域计算缩放，横竖屏不同
     CGSize screen=self.floatWindow.bounds.size;
-    CGFloat k=MIN(screen.width*0.96/1000, screen.height*0.80/600)*self.panel.menuSize;
     self.cam.panelSize=CGSizeMake(1000,600);
-    self.cam.dist=1700;
-    self.cam.focal=self.cam.dist*k*(0.72+0.28*a);
-    CGFloat bob=sin(_time*1.25)*5+(1-a)*60;
-    self.cam.center=CGPointMake(screen.width*0.5, screen.height*0.46+bob);
+    self.cam.dist=1100;                     // 更强透视（旧版 1700 太平）
+    CGFloat k=[self fitScaleForScreen:screen];
+    self.cam.focal=self.cam.dist*k*(0.78+0.22*a);
+    CGFloat bob=sin(_time*1.25)*4+(1-a)*40;
+    self.cam.center=CGPointMake(screen.width*0.5, screen.height*0.5+bob);
 
-    // 用 CATransform3D 施加透视旋转，缩放通过 focal/投影体现在 layer.transform
+    // 3D 透视旋转 + 入场缩放（alpha 恒 1，保护液态玻璃）
     CATransform3D t=[self.cam panelTransform3D];
-    // 面板逻辑尺寸 1000x600，缩放到屏幕：scale = focal/dist / k 的倒数关系，
-    // 直接用安卓投影比例 k 作为 layer 缩放
-    CGFloat scale=k*(0.72+0.28*a);
-    CATransform3D sc=CATransform3DMakeScale(scale,scale,1);
+    CGFloat s=k*(0.78+0.22*a);
+    CATransform3D sc=CATransform3DMakeScale(s,s,1);
     self.panel.layer.transform=CATransform3DConcat(t,sc);
     self.panel.center=self.cam.center;
-    self.panel.alpha=a*self.panel.baseAlpha;
+    self.panel.alpha=1.0;   // ★ 关键：绝不 <1
 
     // 阴影跟随
-    self.shadowView.center=CGPointMake(self.cam.center.x,self.cam.center.y+26*scale);
-    self.shadowView.bounds=CGRectMake(0,0,1000*scale*0.92,600*scale*0.86);
+    self.shadowView.center=CGPointMake(self.cam.center.x,self.cam.center.y+26*s);
+    self.shadowView.bounds=CGRectMake(0,0,1000*s*0.92,600*s*0.86);
     self.shadowView.alpha=0.5*a;
+}
+
+/// 面板适配屏幕：横屏用高度约束，竖屏用宽度约束，留出边距
+- (CGFloat)fitScaleForScreen:(CGSize)screen {
+    CGFloat landscape = screen.width >= screen.height ? 1 : 0;
+    CGFloat availW = screen.width  * (landscape ? 0.78 : 0.94);
+    CGFloat availH = screen.height * (landscape ? 0.82 : 0.62);
+    return MIN(availW/1000.0, availH/600.0) * self.panel.menuSize;
 }
 
 - (CGFloat)easeOut:(CGFloat)x {

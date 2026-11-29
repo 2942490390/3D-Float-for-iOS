@@ -48,6 +48,8 @@ rm -rf /tmp/debbuild && mkdir -p /tmp/debbuild/DEBIAN /tmp/debbuild/Library/Mobi
 cp control /tmp/debbuild/DEBIAN/control
 cp com.3dfloat.ios.plist /tmp/debbuild/Library/MobileSubstrate/DynamicLibraries/FLW3DFloat.plist
 cp output/libFLW3DFloat.dylib /tmp/debbuild/Library/MobileSubstrate/DynamicLibraries/FLW3DFloat.dylib
+mkdir -p /tmp/debbuild/Library/Application\ Support/FLW3DFloat
+cp assets/AppIcon-1024.png "/tmp/debbuild/Library/Application Support/FLW3DFloat/AppIcon.png"
 dpkg-deb --build /tmp/debbuild output/com.3dfloat.ios_0.0.1_iphoneos-arm.deb >/dev/null
 
 info "编译 App 并打包 IPA ..."
@@ -61,6 +63,7 @@ clang -target "$TARGET" -isysroot "$SDK" -fobjc-arc -fobjc-runtime=ios-13.0 -fus
 rm -rf /tmp/ipabuild && mkdir -p /tmp/ipabuild/Payload/FLW3DFloat.app
 cp /tmp/flw_app_obj/FLW3DFloat /tmp/ipabuild/Payload/FLW3DFloat.app/FLW3DFloat
 cp App/Info.plist /tmp/ipabuild/Payload/FLW3DFloat.app/Info.plist
+cp assets/AppIcon-1024.png /tmp/ipabuild/Payload/FLW3DFloat.app/AppIcon.png
 ldid -S /tmp/ipabuild/Payload/FLW3DFloat.app/FLW3DFloat
 (cd /tmp/ipabuild && zip -qry "$ROOT/output/3D-Float-for-iOS_0.0.1.ipa" Payload)
 
