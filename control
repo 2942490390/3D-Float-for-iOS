@@ -1,0 +1,9 @@
+Package: com.3dfloat.ios
+Name: 3D Float for iOS
+Version: 0.0.1
+Architecture: iphoneos-arm
+Description: iOS 原生液态玻璃 3D 悬浮窗。拖拽旋转、惯性、横竖屏自适应、模块化底部 Tab。注入 SpringBoard 后于桌面显示。
+Maintainer: 3D Float contributors
+Author: 3D Float contributors
+Section: Tweaks
+Depends: mobilesubstrate (>= 0.9.5000)

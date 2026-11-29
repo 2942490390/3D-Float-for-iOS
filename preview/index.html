@@ -1,0 +1,255 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>3D Float for iOS · 效果预览</title>
+<style>
+  :root{
+    --accent:#3a7bf0; --ink:#1c2230; --muted:#737f92;
+    --glass:rgba(248,250,255,.72); --card:rgba(255,255,255,.62);
+  }
+  *{box-sizing:border-box;-webkit-user-select:none;user-select:none}
+  html,body{height:100%;margin:0;overflow:hidden;font-family:-apple-system,"PingFang SC","Segoe UI",sans-serif}
+  body{
+    background:radial-gradient(1200px 700px at 20% 10%,#2b3550,#151b2b 60%,#0d1019);
+    color:#fff;display:flex;align-items:center;justify-content:center;
+  }
+  /* 桌面装饰 */
+  .bg-orb{position:absolute;border-radius:50%;filter:blur(60px);opacity:.35}
+  .bg-orb.a{width:360px;height:360px;background:#3a7bf0;top:-60px;left:8%}
+  .bg-orb.b{width:300px;height:300px;background:#8a5cf0;bottom:-80px;right:10%}
+  .hint{position:absolute;top:22px;left:26px;font-size:13px;color:#9fb0cc;line-height:1.7}
+  .hint b{color:#dce7ff}
+
+  /* 3D 舞台：perspective 等价 m34 */
+  #stage{
+    position:relative;width:100%;height:100%;
+    perspective:1700px;perspective-origin:50% 46%;
+    display:flex;align-items:center;justify-content:center;
+  }
+  #panel{
+    position:relative;width:min(92vw,1000px);aspect-ratio:1000/600;max-height:82vh;
+    border-radius:22px;background:var(--glass);
+    backdrop-filter:blur(26px) saturate(160%);-webkit-backdrop-filter:blur(26px) saturate(160%);
+    border:1px solid rgba(255,255,255,.55);
+    box-shadow:0 40px 90px rgba(0,0,0,.45),0 2px 0 rgba(255,255,255,.35) inset;
+    transform-style:preserve-3d;will-change:transform;
+    display:flex;overflow:hidden;cursor:grab;
+  }
+  #panel:active{cursor:grabbing}
+  /* 侧栏 */
+  .side{width:17%;background:rgba(255,255,255,.28);border-right:1px solid rgba(120,140,170,.18);
+    padding:14px 12px;display:flex;flex-direction:column;gap:8px}
+  .avatar{width:36px;height:36px;border-radius:50%;background:linear-gradient(135deg,#7dffa8,#2f8f63);
+    border:1.5px solid #fff;box-shadow:0 2px 6px rgba(0,0,0,.15)}
+  .brand{font-weight:700;color:var(--ink);font-size:16px;line-height:1.1}
+  .brand small{display:block;font-size:6.5px;letter-spacing:1px;color:var(--muted);font-weight:600;margin-top:3px}
+  .dots{display:flex;gap:8px;margin-top:4px}
+  .dot{width:12px;height:12px;border-radius:50%}
+  .dot.r{background:#ff5f57}.dot.y{background:#febc2e}.dot.g{background:#28c854}
+  .navtitle{font-size:7px;letter-spacing:1.5px;color:var(--muted);font-weight:700;margin-top:10px}
+  .nav{display:flex;flex-direction:column;gap:3px;margin-top:2px}
+  .nav-item{padding:7px 8px;border-radius:9px;font-size:12px;color:var(--ink);display:flex;align-items:center;gap:7px;cursor:pointer}
+  .nav-item small{font-size:6.5px;color:var(--muted);letter-spacing:.5px}
+  .nav-item.on{background:rgba(58,123,240,.13);color:var(--accent);box-shadow:inset 2px 0 var(--accent)}
+  .nav-item .ic{width:16px;height:16px;border-radius:50%;background:rgba(130,145,170,.25);flex:none}
+  .nav-item.on .ic{background:rgba(58,123,240,.3)}
+  .spacer{flex:1}
+  .spin-lbl{font-size:9px;color:var(--muted)}
+  .mini-slider{height:4px;border-radius:2px;background:rgba(120,140,170,.28);position:relative;margin-top:6px}
+  .mini-slider i{position:absolute;left:35%;top:-4px;width:12px;height:12px;border-radius:50%;background:#fff;
+    box-shadow:0 0 0 1px rgba(60,120,220,.5)}
+  .mini-slider b{position:absolute;left:0;top:0;height:4px;border-radius:2px;background:var(--accent);width:35%}
+  .exit{margin-top:10px;padding:7px;border-radius:14px;border:1px solid rgba(228,70,76,.4);
+    background:rgba(228,60,66,.1);color:#d43c42;font-size:10px;font-weight:600;text-align:center;cursor:pointer}
+
+  /* 内容区 */
+  .content{flex:1;padding:14px 16px;display:flex;flex-direction:column;gap:12px;overflow:hidden}
+  .crumb{font-size:7px;letter-spacing:1px;color:var(--muted);font-weight:700}
+  .title{font-size:24px;font-weight:700;color:var(--ink);line-height:1}
+  .title em{font-style:normal;font-size:9px;color:var(--accent);letter-spacing:1.5px;margin-left:8px}
+  .desc{font-size:9.5px;color:var(--muted);margin-top:-6px}
+  .cards{display:flex;gap:10px}
+  .theme-card{flex:1;height:26%;border-radius:12px;position:relative;overflow:hidden;cursor:pointer;
+    box-shadow:0 4px 12px rgba(0,0,0,.12);border:2px solid transparent}
+  .theme-card.sel{border-color:var(--accent)}
+  .theme-card .glow{position:absolute;inset:0}
+  .theme-card .nm{position:absolute;left:10px;bottom:8px;color:#fff;font-weight:700;font-size:13px}
+  .theme-card .cd{position:absolute;left:10px;bottom:-2px;color:rgba(255,255,255,.8);font-size:7px;letter-spacing:1px}
+  .theme-card .ck{position:absolute;right:9px;top:9px;width:11px;height:11px;border-radius:50%;border:1.5px solid #fff}
+  .theme-card.sel .ck{background:#fff}
+  .theme-card .badge{position:absolute;right:8px;bottom:7px;background:var(--accent);color:#fff;
+    font-size:8px;padding:2px 7px;border-radius:8px;display:none}
+  .theme-card.sel .badge{display:block}
+  .panels{display:flex;gap:10px;flex:1;min-height:0}
+  .subcard{flex:1;background:var(--card);border:1px solid rgba(255,255,255,.8);border-radius:14px;padding:12px 14px}
+  .subcard h3{margin:0 0 2px;font-size:14px;color:var(--ink)}
+  .subcard h3 em{font-style:normal;font-size:7px;color:var(--accent);letter-spacing:1px;margin-left:6px}
+  .row{display:flex;align-items:center;justify-content:space-between;font-size:9.5px;color:var(--ink);margin-top:10px}
+  .row .muted{color:var(--muted)}
+  .toggle{width:34px;height:18px;border-radius:10px;background:var(--accent);position:relative}
+  .toggle::after{content:"";position:absolute;right:2px;top:2px;width:14px;height:14px;border-radius:50%;background:#fff}
+  .toggle.off{background:rgba(160,172,190,.6)}
+  .toggle.off::after{left:2px;right:auto}
+  .slider-row{margin-top:12px}
+  .slider-row .lab{display:flex;justify-content:space-between;font-size:9.5px;margin-bottom:7px}
+  .slider-row .lab b{color:var(--accent)}
+  .track{height:4px;border-radius:2px;background:rgba(120,140,170,.28);position:relative}
+  .track b{display:block;height:100%;border-radius:2px;background:var(--accent);width:70%}
+  .thumb{position:absolute;top:-7px;left:70%;width:18px;height:18px;border-radius:50%;transform:translateX(-50%);
+    background:rgba(255,255,255,.9);backdrop-filter:blur(8px);box-shadow:0 2px 6px rgba(0,0,0,.2),0 0 0 1px rgba(60,120,220,.45)}
+
+  /* 底部液态玻璃 Tab */
+  .tabbar{position:absolute;bottom:10px;left:50%;transform:translateX(-50%);
+    display:flex;gap:4px;padding:5px;border-radius:26px;
+    background:rgba(255,255,255,.55);backdrop-filter:blur(22px) saturate(180%);-webkit-backdrop-filter:blur(22px) saturate(180%);
+    border:1px solid rgba(255,255,255,.7);box-shadow:0 8px 24px rgba(0,0,0,.2)}
+  .tab{width:64px;height:42px;border-radius:21px;display:flex;flex-direction:column;align-items:center;
+    justify-content:center;gap:2px;color:var(--muted);cursor:pointer;transition:.2s}
+  .tab .ti{width:18px;height:18px;border-radius:6px;background:currentColor;opacity:.75}
+  .tab span{font-size:8.5px;font-weight:600}
+  .tab.on{background:rgba(255,255,255,.9);color:var(--accent);box-shadow:0 2px 8px rgba(0,0,0,.12)}
+
+  /* 收起的小圆点 */
+  #orb{position:absolute;right:6%;top:50%;width:56px;height:56px;border-radius:50%;
+    background:rgba(246,249,255,.85);backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px);
+    border:1px solid #fff;box-shadow:0 8px 30px rgba(0,0,0,.3);display:none;align-items:center;
+    justify-content:center;cursor:pointer;z-index:5}
+  #orb::after{content:"";width:14px;height:14px;border-radius:50%;background:var(--accent)}
+
+  .ctrl{position:absolute;bottom:18px;right:22px;display:flex;gap:8px;z-index:6}
+  .btn{background:rgba(255,255,255,.12);border:1px solid rgba(255,255,255,.25);color:#e8efff;
+    padding:8px 14px;border-radius:12px;font-size:12px;cursor:pointer;backdrop-filter:blur(10px)}
+  .btn:hover{background:rgba(255,255,255,.2)}
+</style>
+</head>
+<body>
+  <div class="bg-orb a"></div><div class="bg-orb b"></div>
+  <div class="hint"><b>3D Float for iOS · 效果预览</b><br>按住面板拖动 → 3D 旋转（松手带惯性）<br>点击底部 Tab → 切换模块 · 点击红点 → 收起为圆点</div>
+
+  <div id="stage">
+    <div id="panel">
+      <div class="side">
+        <div class="avatar"></div>
+        <div class="brand">AETHER<small>LS KERNEL EDITION</small></div>
+        <div class="dots"><div class="dot r" id="close"></div><div class="dot y"></div><div class="dot g" id="reset"></div></div>
+        <div class="navtitle">NAVIGATION</div>
+        <div class="nav" id="nav">
+          <div class="nav-item" data-i="0"><div class="ic"></div><div>视觉<br><small>VISUAL</small></div></div>
+          <div class="nav-item" data-i="1"><div class="ic"></div><div>设置<br><small>SETTINGS</small></div></div>
+          <div class="nav-item on" data-i="2"><div class="ic"></div><div>主题<br><small>THEME</small></div></div>
+        </div>
+        <div class="spacer"></div>
+        <div class="spin-lbl">3D 旋转 · 灵敏度</div>
+        <div class="mini-slider"><b></b><i></i></div>
+        <div class="exit">⏻ 退出菜单</div>
+      </div>
+
+      <div class="content" id="content">
+        <div class="crumb">AETHER / LS KERNEL MENU</div>
+        <div class="title" id="pTitle">主题<em>THEME</em></div>
+        <div class="desc" id="pDesc">为整个菜单选择一套全新的气质。</div>
+        <div class="cards">
+          <div class="theme-card sel" data-t="0"><div class="glow" style="background:linear-gradient(160deg,#7dffa8,#1e6e4c)"></div><div class="nm">晴绿</div><div class="cd">SUNLIT</div><div class="ck"></div><div class="badge">使用中</div></div>
+          <div class="theme-card" data-t="1"><div class="glow" style="background:linear-gradient(160deg,#b6c6e0,#4e6284)"></div><div class="nm">薄雾</div><div class="cd">MIST</div><div class="ck"></div><div class="badge">使用中</div></div>
+          <div class="theme-card" data-t="2"><div class="glow" style="background:linear-gradient(160deg,#ffd6e0,#926c7c)"></div><div class="nm">樱白</div><div class="cd">SAKURA</div><div class="ck"></div><div class="badge">使用中</div></div>
+        </div>
+        <div class="panels">
+          <div class="subcard">
+            <h3>外观参数<em>APPEARANCE</em></h3>
+            <div class="row"><span>强调色</span><span class="muted">下雨特效 <span class="toggle"></span></span></div>
+            <div class="row"><span>当前背景</span><b style="color:var(--accent)" id="curTheme">晴绿</b></div>
+            <div class="slider-row"><div class="lab"><span>菜单大小</span><b>100%</b></div><div class="track"><b></b><div class="thumb"></div></div></div>
+            <div class="slider-row"><div class="lab"><span>字体大小</span><b>100%</b></div><div class="track"><b></b><div class="thumb" style="left:50%"></div></div></div>
+            <div class="slider-row"><div class="lab"><span>菜单透明度</span><b>100%</b></div><div class="track"><b></b><div class="thumb" style="left:78%"></div></div></div>
+          </div>
+          <div class="subcard">
+            <h3>界面风格<em>SKIN / EFFECTS</em></h3>
+            <div class="row"><span>浅雾</span><span class="muted">暗夜全息</span></div>
+            <div style="height:22px;border-radius:11px;background:rgba(224,230,242,.8);margin-top:6px;display:flex;align-items:center">
+              <div style="margin:3px;height:16px;width:calc(50% - 3px);border-radius:9px;background:#fff;box-shadow:0 1px 4px rgba(0,0,0,.1);display:flex;align-items:center;justify-content:center;font-size:9px;color:#2a4a8a;font-weight:600">浅雾</div>
+              <div style="flex:1;text-align:center;font-size:9px;color:var(--muted)">暗夜全息</div>
+            </div>
+            <div class="row"><span>3D 立体</span><span class="toggle"></span></div>
+            <div class="slider-row"><div class="lab"><span>菜单帧率</span><b>120 FPS</b></div><div class="track"><b style="width:92%"></b><div class="thumb" style="left:92%"></div></div></div>
+            <div class="row" style="margin-top:14px"><span class="muted" style="font-size:8px">拖动面板即可旋转 · 液态玻璃 Tab</span></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="tabbar" id="tabbar">
+        <div class="tab" data-i="0"><div class="ti"></div><span>视觉</span></div>
+        <div class="tab" data-i="1"><div class="ti"></div><span>设置</span></div>
+        <div class="tab on" data-i="2"><div class="ti"></div><span>主题</span></div>
+      </div>
+    </div>
+    <div id="orb"></div>
+  </div>
+
+  <div class="ctrl">
+    <div class="btn" id="btnHide">收起为圆点</div>
+    <div class="btn" id="btnReset">复位视角</div>
+  </div>
+
+<script>
+  const panel=document.getElementById('panel');
+  let yaw=0,pitch=0,vy=0,vp=0,dragging=false,lastX=0,lastY=0,spin=0.35;
+
+  function applyTransform(){
+    // 模拟 CATransform3D: rotateY(yaw) rotateX(-pitch)
+    panel.style.transform=`rotateY(${yaw}rad) rotateX(${-pitch}rad)`;
+  }
+  panel.addEventListener('pointerdown',e=>{
+    if(e.target.closest('.tabbar')||e.target.closest('.nav-item')||e.target.closest('.theme-card')||e.target.closest('#close')||e.target.closest('#reset'))return;
+    dragging=true;lastX=e.clientX;lastY=e.clientY;vy=vp=0;panel.setPointerCapture(e.pointerId);
+  });
+  window.addEventListener('pointermove',e=>{
+    if(!dragging)return;
+    const dx=e.clientX-lastX,dy=e.clientY-lastY;lastX=e.clientX;lastY=e.clientY;
+    const f=0.003*(0.4+spin);
+    yaw=Math.max(-0.95,Math.min(0.95,yaw+dx*f));
+    pitch=Math.max(-0.55,Math.min(0.55,pitch+dy*f));
+    vy=dx*f*4;vp=dy*f*4;applyTransform();
+  });
+  window.addEventListener('pointerup',()=>{dragging=false});
+  function loop(){
+    if(!dragging){
+      yaw+=vy*0.016;pitch+=vp*0.016;vy*=0.92;vp*=0.92;
+      yaw=Math.max(-0.95,Math.min(0.95,yaw));pitch=Math.max(-0.55,Math.min(0.55,pitch));
+      applyTransform();
+    }
+    requestAnimationFrame(loop);
+  }
+  applyTransform();loop();
+
+  // Tab / 导航联动
+  const titles=[['视觉','VISUAL','调整浮层的观感参数。'],['设置','SETTINGS','浮层的行为与性能。'],['主题','THEME','为整个菜单选择一套全新的气质。']];
+  function select(i){
+    document.querySelectorAll('.tab').forEach((t,k)=>t.classList.toggle('on',k===i));
+    document.querySelectorAll('.nav-item').forEach((t,k)=>t.classList.toggle('on',k===i));
+    document.getElementById('pTitle').innerHTML=titles[i][0]+'<em>'+titles[i][1]+'</em>';
+    document.getElementById('pDesc').textContent=titles[i][2];
+  }
+  document.querySelectorAll('.tab').forEach(t=>t.onclick=()=>select(+t.dataset.i));
+  document.querySelectorAll('.nav-item').forEach(t=>t.onclick=()=>select(+t.dataset.i));
+
+  // 主题切换
+  const names=['晴绿','薄雾','樱白'];
+  document.querySelectorAll('.theme-card').forEach(c=>c.onclick=()=>{
+    document.querySelectorAll('.theme-card').forEach(x=>x.classList.remove('sel'));
+    c.classList.add('sel');document.getElementById('curTheme').textContent=names[+c.dataset.t];
+  });
+
+  // 收起 / 展开 / 复位
+  const orb=document.getElementById('orb');
+  function hide(){panel.style.display='none';orb.style.display='flex'}
+  function show(){panel.style.display='flex';orb.style.display='none'}
+  document.getElementById('close').onclick=hide;
+  orb.onclick=show;
+  document.getElementById('btnHide').onclick=()=>panel.style.display==='none'?show():hide();
+  document.getElementById('btnReset').onclick=()=>{yaw=pitch=vy=vp=0;applyTransform()};
+  document.getElementById('reset').onclick=()=>{yaw=pitch=vy=vp=0;applyTransform()};
+</script>
+</body>
+</html>

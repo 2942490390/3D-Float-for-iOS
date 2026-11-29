@@ -1,0 +1,20 @@
+# 构建中间产物
+*.o
+/tmp/
+.Payload/
+
+# Theos 生成
+/packages/
+/.theos/
+obj/
+*.deb  # 产物在 output/ 下单独保留（见 !output 规则）
+
+# 允许提交 output 里的发布产物
+!output/
+!output/*.deb
+!output/*.ipa
+!output/*.dylib
+
+# 系统
+.DS_Store
+*.log

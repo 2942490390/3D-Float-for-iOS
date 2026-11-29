@@ -1,0 +1,138 @@
+# 3D Float for iOS
+
+> iOS 版 **3D 悬浮窗**，移植自 [B站演示的安卓版](https://bili2233.cn/IXGtUEA)（AIDE Pro + ImGui + Vulkan 工程）。
+> 重点：**3D 透视悬浮窗** + **iOS 原生液态玻璃（Liquid Glass）底部 Tab / 滑块** + 丝滑动画 + 横竖屏自适应 + 模块化可扩展。
+
+当前版本：**0.0.1**
+
+---
+
+## 效果对照（安卓 → iOS）
+
+| 特性 | 安卓原版 | iOS 本版实现 |
+|------|----------|--------------|
+| 3D 透视 | 逐顶点旋转矩阵 + 透视除法（Vulkan/ImGui） | `CATransform3D` + `m34` 透视，GPU 光栅化，数学逐行对齐 |
+| 拖拽旋转 + 惯性 | 空白拖动，松手惯性阻尼 | 同款 `UIPanGestureRecognizer` + `CADisplayLink` 阻尼 |
+| 呼吸摆动 / 入场缩放 | `sin(t)` 摆动，`0.72+0.28·appear` | 完全一致 |
+| 收起为小圆点 | 音量-/音量+ 显隐 | 音量键 + 点击 Orb 展开 |
+| 底部 Tab | 左侧导航（视觉/设置/主题） | **底部玻璃 Tab 栏**，协议化模块，可任意新增 |
+| 滑块 | ImGui 绘制 | **液态玻璃 thumb**，`UIGlassEffect` |
+| 材质 | 手写浅雾/暗夜玻璃 | iOS 26 **原生 `UIGlassEffect`**，低版本自动降级 |
+
+---
+
+## 目录结构
+
+```
+3D-Float-for-iOS/
+├── Tweak.xm                       # dylib 入口：注入 SpringBoard，音量键显隐
+├── Makefile / control / *.plist   # Theos 构建 dylib/.deb
+├── build.sh                       # 一键构建脚本（dylib | ipa | all）
+├── include/
+│   ├── FLW3DCamera.h              # 3D 透视相机（移植自安卓 Cam3D）
+│   ├── FLWGlass.h                 # 原生液态玻璃适配层
+│   ├── FLWGlassSlider.h           # 液态玻璃滑块
+│   ├── FLWPanelView.h             # 主面板 + 模块化 Tab
+│   ├── FLWTabModule.h             # ★ 模块协议（扩展点）
+│   └── FLWFloatingWindow.h        # 悬浮窗总控 + 3D 动画循环
+├── source/                        # 对应实现 .m
+│   └── modules/FLWDefaultModules  # 内置 视觉/设置/主题 三个模块
+├── App/                           # IPA 演示 App 宿主
+├── docs/LIQUID_GLASS_ANALYSIS.md  # ★ 原生液态玻璃技术分析
+└── preview/                       # 效果预览（HTML，可直接在浏览器打开）
+```
+
+---
+
+## 核心设计
+
+### 1. 3D 悬浮窗（`FLW3DCamera` + `FLWFloatingWindow`）
+
+相机模型完整移植自安卓 `Transform3D.h`：
+
+```
+R = Rx(pitch) · Ry(yaw)
+w = R · (local - panelCenter) + (0,0,dist)
+screen = center + (w.x,-w.y) · focal / w.z
+```
+
+iOS 侧把矩阵写进 `layer.transform`（`m34 = -1/dist`），由 GPU 做透视，
+比 CPU 逐点绘制更丝滑；`CADisplayLink` 驱动入场缓动、惯性、呼吸摆动，阻尼与帧率解耦。
+触摸优先级处理保证滑杆/Tab 不被误判为旋转。
+
+### 2. 原生液态玻璃（`FLWGlass`）
+
+- iOS 26+：运行时动态调用 `UIGlassEffect`（`.regular` + `isInteractive` + `tintColor`），
+  Tab 栏用 `UIGlassContainerEffect` 做连体融合；
+- iOS 15~25：降级为 `UIBlurEffectSystemMaterial` + 高光描边；
+- 用 `NSClassFromString` / `objc_msgSend` 动态解析，**低 SDK 可编译，一份二进制全系统通吃**。
+
+详细分析见 [`docs/LIQUID_GLASS_ANALYSIS.md`](docs/LIQUID_GLASS_ANALYSIS.md)。
+
+### 3. 模块化底部 Tab（`FLWTabModule`）
+
+新增模块只需三步：
+
+```objc
+@interface MYModule : NSObject <FLWTabModule>
+@property (nonatomic, readonly, copy) NSString *title;      // @"新模块"
+@property (nonatomic, readonly, copy) NSString *subtitle;   // @"NEW"
+@property (nonatomic, readonly, strong) UIImage *icon;
+@property (nonatomic, readonly, strong) UIView *contentView;
+@end
+
+// 注册（面板容器零改动）
+[panel registerModule:[MYModule new]];
+```
+
+Tab 栏宽度按模块数量自动均分，横竖屏切换自动重排。
+
+### 4. 横竖屏自适应
+
+监听 `UIDeviceOrientationDidChangeNotification`，按屏幕 94% 宽 / 82% 高、保持 1000:600
+比例重算面板尺寸与中心；小圆点始终贴右侧居中。
+
+---
+
+## 构建
+
+> 说明：iOS 二进制（dylib / IPA）必须在 **Apple 工具链**下编译。本仓库提供完整可编译工程与一键脚本。
+
+### dylib（越狱 tweak，注入 SpringBoard）
+
+需要 [Theos](https://theos.dev/docs/installation)：
+
+```bash
+export THEOS=~/theos
+./build.sh dylib          # → packages/com.3dfloat.ios_0.0.1_iphoneos-arm.deb
+```
+
+安装后注入 SpringBoard，桌面显示 3D 悬浮窗；音量- 隐藏 / 音量+ 显示。
+
+### IPA（独立演示 App）
+
+用 Xcode 打开工程（或执行）：
+
+```bash
+./build.sh ipa            # → build/FLW3DFloat.ipa
+```
+
+独立 App 内展示同一套悬浮窗引擎，无需越狱即可预览全部 UI/动画。
+
+---
+
+## 版本
+
+| 版本 | 说明 |
+|------|------|
+| 0.0.1 | 首个版本：3D 透视悬浮窗、惯性旋转、液态玻璃 Tab/滑块、模块化、横竖屏自适应 |
+
+后续迭代按 0.0.2、0.0.3 … 递增，每个版本打 Tag 并发布 Release。
+
+---
+
+## 致谢
+
+- 安卓原版思路来自 [Deepseek 写的 3D 悬浮窗（B站）](https://bili2233.cn/IXGtUEA)
+- 液态玻璃 API 参考 [Apple Developer Documentation](https://developer.apple.com/documentation/uikit/uiglasseffect)
+- 配图版权归原作者，仅作界面演示；商用请替换为有授权素材。
