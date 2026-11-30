@@ -9,14 +9,10 @@ include $(THEOS)/makefiles/common.mk
 TWEAK_NAME = FLW3DFloat
 
 # 源码（核心引擎 + tweak 入口）
-FLW3DFloat_FILES = Tweak.xm \
-                   source/FLW3DCamera.m \
-                   source/FLWGlass.m \
-                   source/FLWGlassSlider.m \
-                   source/FLWPanelView.m \
+FLW3DFloat_FILES = Tweak.m \
+                   source/FLWThemePanelView.m \
                    source/FLWFloatingWindow.m \
-                   source/FLWBottomNavBar.m \
-                   source/modules/FLWDefaultModules.m
+                   source/FLWThemeStore.m
 
 # 搜索路径
 FLW3DFloat_CFLAGS = -fobjc-arc -std=c++17 -Iinclude -Isource -Isource/modules

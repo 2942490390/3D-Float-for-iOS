@@ -1,20 +1,24 @@
-# 构建中间产物
+# ===== 编译/构建中间产物 =====
 *.o
 /tmp/
 .Payload/
-
-# Theos 生成
 /packages/
 /.theos/
 obj/
-*.deb  # 产物在 output/ 下单独保留（见 !output 规则）
+*.a
 
-# 允许提交 output 里的发布产物
-!output/
-!output/*.deb
-!output/*.ipa
-!output/*.dylib
+# ===== 发布产物：不进源码仓库，统一走 GitHub Releases =====
+*.deb
+*.ipa
+*.dylib
+/output/
+/_产物/
+*.zip
 
-# 系统
-.DS_Store
+# ===== 日志 / 临时 / 系统文件 =====
 *.log
+.DS_Store
+Thumbs.db
+
+# ===== 工具与沙箱数据 =====
+.codebuddy/

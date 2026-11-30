@@ -15,7 +15,28 @@
         <dict>
             <key>CFBundleIconFiles</key>
             <array><string>AppIcon.png</string></array>
-            <key>UIPrerenderedIcon</key><false/>
+            <key>UIPrerenderedIcon</key><true/>
+        </dict>
+        <key>CFBundleAlternateIcons</key>
+        <dict>
+            <key>Icon-Sunlit</key>
+            <dict>
+                <key>CFBundleIconFiles</key>
+                <array><string>Icon-Sunlit-1024.png</string></array>
+                <key>UIPrerenderedIcon</key><true/>
+            </dict>
+            <key>Icon-Mist</key>
+            <dict>
+                <key>CFBundleIconFiles</key>
+                <array><string>Icon-Mist-1024.png</string></array>
+                <key>UIPrerenderedIcon</key><true/>
+            </dict>
+            <key>Icon-Sakura</key>
+            <dict>
+                <key>CFBundleIconFiles</key>
+                <array><string>Icon-Sakura-1024.png</string></array>
+                <key>UIPrerenderedIcon</key><true/>
+            </dict>
         </dict>
     </dict>
     <key>CFBundlePackageType</key><string>APPL</string>
@@ -30,5 +51,10 @@
     <array><string>arm64</string></array>
     <key>MinimumOSVersion</key><string>13.0</string>
     <key>LSRequiresIPhoneOS</key><true/>
+    <!-- ★ iOS 26 液态玻璃：显式 opt-in 新设计，避免被判为兼容模式而丢失玻璃效果 -->
+    <key>UIDesignRequiresCompatibility</key><false/>
+    <!-- ★ 上传背景：访问系统相册权限说明 -->
+    <key>NSPhotoLibraryUsageDescription</key><string>选择一张图片作为悬浮窗背景</string>
+    <key>NSPhotoLibraryAddUsageDescription</key><string>保存自定义背景图片</string>
 </dict>
 </plist>
