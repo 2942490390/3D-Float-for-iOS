@@ -217,6 +217,11 @@ static UIColor *FLWSeparator(void) {
 
         [[NSNotificationCenter defaultCenter] addObserver:self
             selector:@selector(orientationChanged:) name:UIDeviceOrientationDidChangeNotification object:nil];
+        // ★ b34：背景不同步根治 —— IPA 三个 tab 各有独立面板实例，主题切换只刷新
+        //   被点击的那个面板；其它面板必须监听此通知各自刷新壁纸，否则视觉/设置页
+        //   停留在创建时的旧背景。dylib 单实例收到也无害（幂等）。
+        [[NSNotificationCenter defaultCenter] addObserver:self
+            selector:@selector(wallpaperDidChange:) name:@"FLWThemeWallpaperDidChange" object:nil];
 
         // 轻量 FPS 更新（只读计数，不改布局，不碰 transform）
         _fpsTick = 0;
@@ -286,6 +291,12 @@ static UIColor *FLWSeparator(void) {
 
 - (void)orientationChanged:(NSNotification *)n {
     dispatch_async(dispatch_get_main_queue(), ^{ [self setNeedsLayout]; [self layoutIfNeeded]; });
+}
+
+// ★ b34：其它 tab 的面板实例收到主题/背景变化通知后同步自己的壁纸图层。
+//   通知在主线程发出，直接刷新即可；applyWallpaper 幂等，重复调用无副作用。
+- (void)wallpaperDidChange:(NSNotification *)n {
+    [self applyWallpaper];
 }
 
 - (void)layoutSubviews {
@@ -836,7 +847,10 @@ static UIView *FLWCard(CGRect f, CGFloat radius) {
     } else {
         // ★ 修复竖屏遮挡：按卡片内部内容实际所需高度分配（原写死 250/250/230 导致内容溢出重叠）。
         //   逻辑画布 620×1000：标题到 top≈154，剩余约 846 供三卡。
-        CGFloat h1 = 250, h2 = 196, h3 = 268;   // 浮层元素 / 布局 / 配色（b29 收紧）
+        //   ★ b34：h1 由 250 提到 280 —— visualLayersCard 内 5 个开关(y=42,step=43)
+        //     走完到 y=257，tip 底部到 271；250 会让说明文字掉出卡片边框（FLWCard 不裁剪）。
+        //     280 与横屏 cardH=320 一样给足余量，三卡底部 ≈922 < 1000 不越界。
+        CGFloat h1 = 280, h2 = 196, h3 = 268;   // 浮层元素 / 布局 / 配色
         NSArray *frames = @[
             [NSValue valueWithCGRect:CGRectMake(x, top, w, h1)],
             [NSValue valueWithCGRect:CGRectMake(x, top+h1+gap, w, h2)],
@@ -1376,6 +1390,17 @@ static UIView *FLWCard(CGRect f, CGFloat radius) {
     for (UISwitch *sw in self.allSwitches) sw.on = [self switchDefaultOn:sw.tag];
     [self applyAccent];
     for (UIView *v in [_canvas subviews]) [self syncControlsIn:v store:s];
+    // ★ b34：壁纸也纳入同步 —— 切 tab 回来(viewWillAppear 调 syncFromStore)时，
+    //   把当前主题背景应用到本面板，避免三个 tab 各显示各的旧壁纸。
+    [self applyWallpaper];
+    // ★ b34：主题卡选中态（"使用中"标签 + 强调色边框）也按 Store 同步，
+    //   与 themeTapped 里的选中逻辑保持一致，视觉/主题页缩略卡不再各显示各的。
+    for (int j=0;j<(NSInteger)self.themeCards.count;j++) {
+        UILabel *u=[self.themeCards[j] viewWithTag:77];
+        if (u) u.hidden=(j != s.theme);
+        UIButton *tc=(UIButton *)self.themeCards[j];
+        tc.layer.borderColor = (j==s.theme)?FLWAccentColor((int)s.accentIndex).CGColor:[UIColor clearColor].CGColor;
+    }
 }
 
 - (void)syncControlsIn:(UIView *)v store:(FLWThemeStore *)s {
