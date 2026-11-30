@@ -48,8 +48,7 @@
 │   ├── FLWImages.h / FLWDepthImages.h  # 内嵌图片资源
 │   └── ...
 ├── source/                      # 对应实现 .m
-├── assets/                      # 主题立绘、图标、图标生成脚本
-└── 修复说明_b27.md ~ b33.md     # 迭代修复记录
+└── assets/                      # 主题立绘、图标、图标生成脚本
 ```
 
 > 编译产物（IPA / deb / dylib）不在源码仓库内，统一从 [Releases](../../releases) 下载。
@@ -92,7 +91,7 @@
 
 ## 版本与下载
 
-当前版本 **v0.0.1**（tag `v0.0.1`）。编译产物请到 [Releases](../../releases) 下载；迭代修复细节见仓库内 `修复说明_b27.md` ~ `修复说明_b33.md`。
+当前版本 **v0.0.1**（tag `v0.0.1`）。编译产物请到 [Releases](../../releases) 下载。
 
 ## 来源
 
